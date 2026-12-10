@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vivari Studio — browser-local runtime studio · 浏览器本地运行时工作室</title>
+    <meta
+      name="description"
+      content="Vivari Studio first screen: a browser-local Node.js and Wasm runtime studio with a single-origin clientId-routed preview service worker. Vivari Studio 首屏:浏览器本地的 Node.js 与 Wasm 运行时工作室,单一来源、按 clientId 路由的预览 Service Worker。"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: #18181b;
+        --ink-soft: #52525b;
+        --paper: #fafafa;
+        --card: #ffffff;
+        --line: #e4e4e7;
+        --accent: #0369a1;
+        --accent-soft: #e0f2fe;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ink: #e4e4e7;
+          --ink-soft: #a1a1aa;
+          --paper: #111113;
+          --card: #1c1c1f;
+          --line: #2e2e32;
+          --accent: #7dd3fc;
+          --accent-soft: #0c2a3d;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 0 1.5rem 4rem;
+        background: var(--paper);
+        color: var(--ink);
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+        line-height: 1.6;
+      }
+      header {
+        max-width: 60rem;
+        margin: 0 auto;
+        padding: 3.5rem 0 1.5rem;
+      }
+      .brand {
+        display: inline-block;
+        margin: 0 0 1.25rem;
+        padding: 0.2rem 0.75rem;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--card);
+        color: var(--ink-soft);
+        font-size: 0.8rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      h1 {
+        margin: 0 0 0.75rem;
+        font-size: 2.4rem;
+        line-height: 1.15;
+      }
+      .tagline {
+        margin: 0 0 0.35rem;
+        color: var(--ink-soft);
+        font-size: 1.1rem;
+      }
+      main {
+        max-width: 60rem;
+        margin: 0 auto;
+      }
+      section {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 1rem;
+        padding: 1.5rem 1.75rem;
+        margin: 1.25rem 0;
+      }
+      h2 {
+        margin: 0 0 1rem;
+        font-size: 1.3rem;
+      }
+      ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        padding: 0.55rem 0;
+        border-top: 1px solid var(--line);
+      }
+      li:first-child {
+        border-top: none;
+      }
+      dt {
+        font-weight: 600;
+      }
+      dd {
+        margin: 0.15rem 0 0.6rem;
+        color: var(--ink-soft);
+      }
+      .path {
+        padding: 0.05rem 0.4rem;
+        border-radius: 0.35rem;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+        font-size: 0.9em;
+      }
+      .notice {
+        border-left: 4px solid var(--accent);
+      }
+      footer {
+        max-width: 60rem;
+        margin: 2rem auto 0;
+        color: var(--ink-soft);
+        font-size: 0.85rem;
+      }
+      footer .origin {
+        font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <p class="brand">aiapp-vivari</p>
+      <h1>Vivari Studio</h1>
+      <p class="tagline">The browser-local Node.js and Wasm runtime studio.</p>
+      <p class="tagline" lang="zh-Hans">浏览器本地的 Node.js 与 Wasm 运行时工作室。</p>
+    </header>
+    <main>
+      <section aria-labelledby="modes">
+        <h2 id="modes">Operating modes · 运行模式</h2>
+        <dl>
+          <dt>
+            Standalone IDE · 独立工作台
+            <span class="path">/studio</span>
+          </dt>
+          <dd lang="zh-Hans">完整工作台:编辑器、终端、实时预览与版本管理。</dd>
+          <dt>
+            Embedded surface · 嵌入面
+            <span class="path">/embed</span>
+          </dt>
+          <dd lang="zh-Hans">面向 Agent 的精简运行面,经 MessageChannel 受控驱动。</dd>
+          <dt>
+            Preview service worker · 预览服务线程
+            <span class="path">/sw.js</span>
+          </dt>
+          <dd lang="zh-Hans">单一来源、按 clientId 路由的根路径预览,零通配子域。</dd>
+        </dl>
+      </section>
+      <section aria-labelledby="guarantees">
+        <h2 id="guarantees">Single-origin guarantees · 单一来源保证</h2>
+        <ul>
+          <li lang="en">One exact hosted origin: every surface lives on the same host, with zero wildcard subdomains.</li>
+          <li lang="zh-Hans">唯一确切来源:所有面共享同一主机,零通配子域。</li>
+          <li lang="en">Zero interference: the preview service worker never wakes on foreign host origins.</li>
+          <li lang="zh-Hans">零干扰:预览服务线程绝不作用于外部宿主来源。</li>
+          <li lang="en">Zero stored credentials: workspace sync and agent control travel over an authenticated message channel.</li>
+          <li lang="zh-Hans">零凭据落盘:工作区同步与 Agent 控制仅经鉴权消息通道传输。</li>
+        </ul>
+      </section>
+      <section class="notice" aria-labelledby="static-note">
+        <h2 id="static-note">About this first screen · 关于本首屏</h2>
+        <p lang="en">
+          This first screen is fully static: it renders completely with scripting disabled, carries no inline
+          event handlers, and links nowhere unsafe. Rich interfaces mount later, on top of this public face.
+        </p>
+        <p lang="zh-Hans">
+          本首屏为纯静态页面:在禁用脚本的阅读器中同样完整呈现,不含内联事件处理器,也不包含任何不安全的链接。
+          富交互界面将在此公共首屏之上按需挂载。
+        </p>
+      </section>
+    </main>
+    <footer>
+      <p>
+        <span class="origin">vivari.aiapp.run</span> — en / zh-Hans bilingual first screen · 双语首屏 ·
+        <span lang="zh-Hans">随附标准 DSH 能力插件包。</span>
+      </p>
+    </footer>
+  </body>
+</html>

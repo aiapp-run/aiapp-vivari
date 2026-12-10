@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "vivari-shell",
+  "version": "0.1.0",
+  "exports": {
+    "shell": {
+      "kind": "shell",
+      "entry": "./shell.html"
+    }
+  }
+}

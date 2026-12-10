@@ -5,6 +5,7 @@
   "environment": "local",
   "domains": ["http://127.0.0.1:19690"],
   "plugins": [
+    { "id": "vivari-shell", "version": "0.1.0", "exports": ["shell"] },
     { "id": "vivari-site", "version": "0.1.0", "exports": ["shell", "client"] }
   ]
 }
