@@ -4,6 +4,9 @@
   "description": "Vivari browser-runtime iframe bridge and AI Agent tools bundle for DSH.",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "../../node_modules/.bin/tsc -p tsconfig.build.json"
+  },
   "icon": "./icon.svg",
   "main": "lib/host.js",
   "types": "lib/host.d.ts",
