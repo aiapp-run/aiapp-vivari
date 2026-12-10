@@ -1,0 +1,814 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+import {
+  isSafeRelativePath,
+  parseConsoleEntries,
+  parseHandshakeHello,
+  parseRunCommandPayload,
+  parseRunCommandResult,
+  parseSyncFilesPayload,
+  parseToolResponse,
+  parseVivariOrigin,
+} from '../src/boundary.ts';
+import { buildEmbedUrl, createEmbedRuntimeBridge, verifyEmbedHandshake } from '../src/client.ts';
+import { resolveVivariOrigin, apply as applyHost, createHandshakeNonce } from '../src/host.ts';
+import { buildVivariPanelEmbedUrl, buildVivariPanelViewModel, registerVivariPanelSlots } from '../src/panel.ts';
+import {
+  redactVivariToolError,
+  registerVivariTools,
+  type VivariDshToolDefinition,
+  type VivariDshToolRegistry,
+  type VivariRuntimeBridge,
+  VIVARI_PREVIEW_STATUS_TOOL_NAME,
+  VIVARI_READ_CONSOLE_TOOL_NAME,
+  VIVARI_RUN_COMMAND_TOOL_NAME,
+  VIVARI_SYNC_WORKSPACE_TOOL_NAME,
+} from '../src/tools.ts';
+import {
+  RUN_COMMAND_MAX_OUTPUT_BYTES,
+  VIVARI_EMBED_PROTOCOL_VERSION,
+  type VivariMessagePortLike,
+} from '../src/protocol.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PKG_DIR = resolve(HERE, '..');
+const SRC_DIR = join(PKG_DIR, 'src');
+const NONCE = 'a'.repeat(32);
+const ORIGIN = 'https://vivari.example';
+
+type Listener = (event: { readonly data: unknown }) => void;
+
+interface FakePort extends VivariMessagePortLike {
+  readonly sent: readonly unknown[];
+  readonly closed: boolean;
+}
+
+function createLinkedPorts(): readonly [FakePort, FakePort] {
+  const sentA: unknown[] = [];
+  const sentB: unknown[] = [];
+  const listenersA = new Set<Listener>();
+  const listenersB = new Set<Listener>();
+  let closedA = false;
+  let closedB = false;
+  const deliver = (listeners: Set<Listener>, message: unknown): void => {
+    queueMicrotask(() => {
+      const clone = JSON.parse(JSON.stringify(message)) as unknown;
+      for (const listener of [...listeners]) listener({ data: clone });
+    });
+  };
+  const makePort = (sent: unknown[], listeners: Set<Listener>, peer: Set<Listener>, isClosed: () => boolean, setClosed: () => void): FakePort => ({
+    sent,
+    get closed() {
+      return isClosed();
+    },
+    postMessage(message: unknown): void {
+      if (isClosed()) throw new Error('port closed');
+      sent.push(message);
+      deliver(peer, message);
+    },
+    addEventListener(_type: 'message', listener: Listener): void {
+      listeners.add(listener);
+    },
+    removeEventListener(_type: 'message', listener: Listener): void {
+      listeners.delete(listener);
+    },
+    close(): void {
+      setClosed();
+    },
+  });
+  const portA = makePort(sentA, listenersA, listenersB, () => closedA, () => {
+    closedA = true;
+  });
+  const portB = makePort(sentB, listenersB, listenersA, () => closedB, () => {
+    closedB = true;
+  });
+  return [portA, portB];
+}
+
+interface EmbedStubOptions {
+  readonly nonce?: string;
+  readonly handshake?: boolean;
+  readonly runDelayMs?: number;
+  readonly hangRun?: boolean;
+  readonly hangSync?: boolean;
+  readonly stdoutLength?: number;
+}
+
+interface EmbedStub {
+  readonly received: ReadonlyArray<{ readonly type: string; readonly message: Record<string, unknown> }>;
+  readonly files: Map<string, string>;
+  readonly cancelled: string[];
+  stop(): void;
+}
+
+function createEmbedStub(port: FakePort, options: EmbedStubOptions = {}): EmbedStub {
+  const nonce = options.nonce ?? NONCE;
+  const files = new Map<string, string>();
+  const received: Array<{ type: string; message: Record<string, unknown> }> = [];
+  const cancelled: string[] = [];
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const open = options.handshake !== false;
+  let ready = false;
+  let nextRunId = 0;
+
+  const reply = (message: unknown): void => {
+    port.postMessage(message);
+  };
+  const listener = (event: { readonly data: unknown }): void => {
+    const message = event.data as Record<string, unknown>;
+    const type = typeof message?.['type'] === 'string' ? message['type'] : 'unknown';
+    received.push({ type, message });
+    if (!ready) {
+      if (type === 'ready') ready = true;
+      return;
+    }
+    if (type === 'sync-files') {
+      if (options.hangSync === true) return;
+      const incoming = (message['files'] ?? []) as Array<{ path: string; content: string }>;
+      const deletePaths = (message['deletePaths'] ?? []) as string[];
+      for (const entry of incoming) {
+        files.set(entry.path, entry.content);
+      }
+      for (const path of deletePaths) {
+        files.delete(path);
+      }
+      reply({
+        type: 'result',
+        requestId: message['requestId'],
+        ok: true,
+        payload: [...incoming.map((entry) => entry.path), ...deletePaths],
+      });
+      return;
+    }
+    if (type === 'run-command') {
+      if (options.hangRun === true) return;
+      const id = nextRunId;
+      nextRunId += 1;
+      const requestedLength = options.stdoutLength ?? 11;
+      const truncated = requestedLength > RUN_COMMAND_MAX_OUTPUT_BYTES;
+      const stdout = 'x'.repeat(truncated ? RUN_COMMAND_MAX_OUTPUT_BYTES : requestedLength);
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        reply({
+          type: 'result',
+          requestId: message['requestId'],
+          ok: true,
+          payload: { stdout, stderr: '', exitCode: 0, truncated, durationMs: 4 + id },
+        });
+      }, options.runDelayMs ?? 1);
+      timers.add(timer);
+      return;
+    }
+    if (type === 'cancel-command') {
+      cancelled.push(String(message['requestId']));
+      for (const timer of timers) {
+        clearTimeout(timer);
+        timers.delete(timer);
+      }
+      return;
+    }
+    if (type === 'preview-status') {
+      reply({
+        type: 'result',
+        requestId: message['requestId'],
+        ok: true,
+        payload: { state: 'ready', url: '/?__vv_port=4173', message: null },
+      });
+      return;
+    }
+    if (type === 'read-console') {
+      const limit = typeof message['limit'] === 'number' ? message['limit'] : 0;
+      reply({
+        type: 'result',
+        requestId: message['requestId'],
+        ok: true,
+        payload: Array.from({ length: Math.min(limit, 2) }, (_, i) => ({ level: 'error', text: `boom ${i}`, atMs: 5 + i })),
+      });
+      return;
+    }
+  };
+  port.addEventListener('message', listener);
+  if (open) {
+    port.postMessage({ type: 'hello', protocol: VIVARI_EMBED_PROTOCOL_VERSION, nonce });
+  }
+  return {
+    received,
+    files,
+    cancelled,
+    stop(): void {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      port.removeEventListener('message', listener);
+    },
+  };
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---- origin boundary (adversarial) --------------------------------------------
+
+test('parseVivariOrigin accepts https and exact loopback http origins, normalizing to origin', () => {
+  for (const [raw, expected] of [
+    ['https://vivari.example', 'https://vivari.example'],
+    ['https://vivari.example:8443', 'https://vivari.example:8443'],
+    ['http://127.0.0.1', 'http://127.0.0.1'],
+    ['http://127.0.0.1:8920', 'http://127.0.0.1:8920'],
+    ['http://localhost:3000', 'http://localhost:3000'],
+    ['http://[::1]:4000', 'http://[::1]:4000'],
+  ] as const) {
+    const parsed = parseVivariOrigin(raw);
+    assert.equal(parsed.ok, true, raw);
+    assert.equal(parsed.ok ? parsed.value : '', expected);
+  }
+});
+
+test('parseVivariOrigin rejects non-loopback http, credentials, paths, queries, fragments', () => {
+  for (const raw of [
+    'http://vivari.example',
+    'http://127.0.0.2',
+    'http://[::2]',
+    'http://0.0.0.0:5000',
+    'https://user:pass@vivari.example',
+    'https://vivari.example/embed/',
+    'https://vivari.example/?handshake=abc',
+    'https://vivari.example#frag',
+    'ftp://vivari.example',
+    'ws://127.0.0.1',
+    'https://[vivari.example]',
+    '',
+    'not a url',
+    'https://exa\nmple.com',
+    42,
+    null,
+    undefined,
+  ]) {
+    const parsed = parseVivariOrigin(raw);
+    assert.equal(parsed.ok, false, String(raw));
+  }
+});
+
+test('parseVivariOrigin rejects trailing-dot hostnames that resolve outside the origin', () => {
+  const parsed = parseVivariOrigin('https://vivari.example.');
+  assert.equal(parsed.ok, false);
+  const loopbackDot = parseVivariOrigin('http://127.0.0.1.');
+  assert.equal(loopbackDot.ok, false);
+});
+
+// ---- safe relative paths -------------------------------------------------------
+
+test('isSafeRelativePath accepts bounded relative project paths', () => {
+  for (const path of ['src/main.ts', 'a/b/c.txt', 'package.json', 'a/b/deep/nested/file.css', 'a..b/name.v1']) {
+    assert.equal(isSafeRelativePath(path), true, path);
+  }
+});
+
+test('isSafeRelativePath rejects traversal, absolute, dotfiles, control chars, and malformed segments', () => {
+  for (const path of [
+    '../secret',
+    'a/../../b',
+    '/absolute/path',
+    'C:/temp/x',
+    '.hidden',
+    'dir/.env',
+    'a//b',
+    'trailing/',
+    'a\\b',
+    'a\nb',
+    'with space',
+    '',
+    '..',
+    '.',
+    `${'a'.repeat(257)}`,
+    `${'a/'.repeat(17)}x`,
+    '../',
+  ]) {
+    assert.equal(isSafeRelativePath(path), false, path);
+  }
+});
+
+// ---- payload parsers (handshake / sync / run / response) ----------------------
+
+test('parseHandshakeHello accepts exactly the versioned hello and rejects everything else', () => {
+  const good = parseHandshakeHello({ type: 'hello', protocol: VIVARI_EMBED_PROTOCOL_VERSION, nonce: NONCE });
+  assert.equal(good.ok, true);
+  assert.equal(parseHandshakeHello({ type: 'hello', protocol: 'vivari-embed/2', nonce: NONCE }).ok, false);
+  assert.equal(parseHandshakeHello({ type: 'ready', protocol: VIVARI_EMBED_PROTOCOL_VERSION, nonce: NONCE }).ok, false);
+  assert.equal(parseHandshakeHello({ type: 'hello', protocol: VIVARI_EMBED_PROTOCOL_VERSION, nonce: 'zz' }).ok, false);
+  assert.equal(parseHandshakeHello({ type: 'hello', protocol: VIVARI_EMBED_PROTOCOL_VERSION, nonce: `${NONCE}extra` }).ok, false);
+  assert.equal(parseHandshakeHello({ type: 'hello', protocol: VIVARI_EMBED_PROTOCOL_VERSION, nonce: NONCE, extra: 1 }).ok, false);
+});
+
+test('handshake and payload parsers reject prototype-pollution keys', () => {
+  const poisoned = JSON.parse('{"type":"hello","protocol":"vivari-embed/1","nonce":"' + NONCE + '","__proto__":{"x":1}}') as object;
+  assert.equal(parseHandshakeHello(poisoned).ok, false);
+  const constructorKey = JSON.parse('{"requestId":"r1","files":[],"deletePaths":[],"constructor":{"x":1}}') as object;
+  assert.equal(parseSyncFilesPayload(constructorKey).ok, false);
+  const nested = parseSyncFilesPayload({
+    requestId: 'r1',
+    files: [{ path: 'a.ts', content: 'x', constructor: {} }],
+    deletePaths: [],
+  });
+  assert.equal(nested.ok, false);
+});
+
+test('parseSyncFilesPayload bounds files, contents, and delete lists', () => {
+  const good = parseSyncFilesPayload({ requestId: 'r1', files: [{ path: 'src/main.ts', content: 'export {};' }], deletePaths: ['old.ts'] });
+  assert.equal(good.ok, true);
+  assert.equal(parseSyncFilesPayload({ requestId: 'r1', files: [{ path: '../escape.ts', content: 'x' }], deletePaths: [] }).ok, false);
+  assert.equal(parseSyncFilesPayload({ requestId: 'r1', files: [{ path: '.env', content: 'x' }], deletePaths: [] }).ok, false);
+  assert.equal(parseSyncFilesPayload({ requestId: 'r1', files: [{ path: 'a.ts', content: 'x'.repeat(512 * 1024 + 1) }], deletePaths: [] }).ok, false);
+  assert.equal(parseSyncFilesPayload({ requestId: 'r1', files: Array.from({ length: 201 }, (_, i) => ({ path: `f${i}.txt`, content: 'x' })), deletePaths: [] }).ok, false);
+  assert.equal(parseSyncFilesPayload({ requestId: 'r1', files: [], deletePaths: ['../gone'] }).ok, false);
+  assert.equal(parseSyncFilesPayload({ requestId: 'r1', files: [{ path: 'a.ts', content: 'x' }], deletePaths: ['a.ts'] }).ok, false);
+  assert.equal(parseSyncFilesPayload({ requestId: 'bad id', files: [], deletePaths: [] }).ok, false);
+  assert.equal(parseSyncFilesPayload({ requestId: 'r1', files: [{ path: 'a.ts', content: 'x' }], deletePaths: ['a.ts'], extra: true }).ok, false);
+});
+
+test('parseRunCommandPayload bounds command, args, and timeout', () => {
+  const good = parseRunCommandPayload({ requestId: 'r1', command: 'node', args: ['--version'], timeoutMs: 5000 });
+  assert.equal(good.ok, true);
+  assert.equal(parseRunCommandPayload({ requestId: 'r1', command: 'sh -c evil', args: [], timeoutMs: 5000 }).ok, false);
+  assert.equal(parseRunCommandPayload({ requestId: 'r1', command: 'node;rm', args: [], timeoutMs: 5000 }).ok, false);
+  assert.equal(parseRunCommandPayload({ requestId: 'r1', command: 'node', args: ['a\nb'], timeoutMs: 5000 }).ok, false);
+  assert.equal(parseRunCommandPayload({ requestId: 'r1', command: 'node', args: Array.from({ length: 33 }, () => 'a'), timeoutMs: 5000 }).ok, false);
+  assert.equal(parseRunCommandPayload({ requestId: 'r1', command: 'node', args: [], timeoutMs: 500 }).ok, false);
+  assert.equal(parseRunCommandPayload({ requestId: 'r1', command: 'node', args: [], timeoutMs: 121_000 }).ok, false);
+  assert.equal(parseRunCommandPayload({ requestId: 'r1', command: 'node', args: [], timeoutMs: 5000.5 }).ok, false);
+});
+
+test('parseToolResponse validates and redacts the result envelope', () => {
+  const okResult = parseToolResponse({ type: 'result', requestId: 'r1', ok: true, payload: { stdout: 'x' } });
+  assert.equal(okResult.ok, true);
+  const badResult = parseToolResponse({ type: 'result', requestId: 'r1', ok: false, error: 'line1\nline2' });
+  assert.equal(badResult.ok, true);
+  assert.equal(badResult.ok && badResult.value.ok ? '' : (badResult.value as { error: string }).error, 'line1 line2');
+  assert.equal(parseToolResponse({ type: 'result', requestId: 'r1', ok: 'yes', payload: null }).ok, false);
+  assert.equal(parseToolResponse({ type: 'result', requestId: 'r1', ok: true }).ok, false);
+  assert.equal(parseToolResponse({ type: 'other', requestId: 'r1', ok: true, payload: null }).ok, false);
+});
+
+test('parseRunCommandResult enforces the 64 KiB output cap and strict shape', () => {
+  const good = parseRunCommandResult({ stdout: 'out', stderr: '', exitCode: 0, truncated: false, durationMs: 3 });
+  assert.equal(good.ok, true);
+  assert.equal(parseRunCommandResult({ stdout: 'x'.repeat(64 * 1024 + 2), stderr: '', exitCode: 0, truncated: true, durationMs: 3 }).ok, false);
+  assert.equal(parseRunCommandResult({ stdout: 'x', stderr: '', exitCode: 300, truncated: false, durationMs: 3 }).ok, false);
+  assert.equal(parseRunCommandResult({ stdout: 'x', stderr: '', exitCode: 0, truncated: 'no', durationMs: 3 }).ok, false);
+});
+
+test('parseConsoleEntries bounds entries and redacts text', () => {
+  const good = parseConsoleEntries([{ level: 'error', text: 'boom', atMs: 5 }], 100);
+  assert.equal(good.ok, true);
+  assert.equal(parseConsoleEntries([{ level: 'verbose', text: 'x', atMs: 0 }], 100).ok, false);
+  assert.equal(parseConsoleEntries(Array.from({ length: 101 }, () => ({ level: 'log', text: 'x', atMs: 0 })), 100).ok, false);
+  const redacted = parseConsoleEntries([{ level: 'log', text: 'a\nb', atMs: -1 }], 100);
+  assert.equal(redacted.ok, false);
+});
+
+// ---- handshake URL + untrusted-origin rejection --------------------------------
+
+test('buildEmbedUrl points at /embed/ with the handshake nonce', () => {
+  assert.equal(buildEmbedUrl('https://vivari.example', NONCE), `https://vivari.example/embed/?handshake=${NONCE}`);
+  assert.equal(buildEmbedUrl('http://127.0.0.1:8920/', NONCE), `http://127.0.0.1:8920/embed/?handshake=${NONCE}`);
+});
+
+test('verifyEmbedHandshake fails closed on untrusted origins before parsing payloads', () => {
+  const hello = { type: 'hello', protocol: VIVARI_EMBED_PROTOCOL_VERSION, nonce: NONCE };
+  assert.equal(verifyEmbedHandshake({ origin: 'https://evil.example', data: hello }, ORIGIN, NONCE).ok, false);
+  const rejected = verifyEmbedHandshake({ origin: 'https://evil.example', data: 'garbage' }, ORIGIN, NONCE);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.ok ? '' : rejected.reason, 'untrusted_origin');
+  assert.equal(verifyEmbedHandshake({ origin: ORIGIN, data: hello }, ORIGIN, 'b'.repeat(32)).ok, false);
+  const nonceMismatch = verifyEmbedHandshake({ origin: ORIGIN, data: hello }, ORIGIN, 'b'.repeat(32));
+  assert.equal(nonceMismatch.ok ? '' : nonceMismatch.reason, 'nonce_mismatch');
+  assert.equal(verifyEmbedHandshake({ origin: ORIGIN, data: { type: 'hello', protocol: 'vivari-embed/9', nonce: NONCE } }, ORIGIN, NONCE).ok, false);
+  assert.equal(verifyEmbedHandshake({ origin: ORIGIN, data: 'garbage' }, ORIGIN, NONCE).ok, false);
+  const accepted = verifyEmbedHandshake({ origin: ORIGIN, data: hello }, ORIGIN, NONCE);
+  assert.equal(accepted.ok, true);
+});
+
+test('createHandshakeNonce returns distinct 128-bit hex nonces', () => {
+  const a = createHandshakeNonce();
+  const b = createHandshakeNonce();
+  assert.match(a, /^[0-9a-f]{32}$/);
+  assert.match(b, /^[0-9a-f]{32}$/);
+  assert.notEqual(a, b);
+});
+
+// ---- MessageChannel round trips ------------------------------------------------
+
+test('bridge completes the nonce handshake and sends ready over the port', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed);
+  const bridge = createEmbedRuntimeBridge(host, NONCE);
+  await bridge.whenReady();
+  const ready = host.sent.find((message) => (message as Record<string, unknown>)['type'] === 'ready') as Record<string, unknown>;
+  assert.equal(ready['protocol'], VIVARI_EMBED_PROTOCOL_VERSION);
+  assert.equal(ready['nonce'], NONCE);
+  bridge.dispose();
+  stub.stop();
+});
+
+test('bridge fails closed on a nonce mismatch by closing the port', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed, { nonce: 'b'.repeat(32) });
+  const bridge = createEmbedRuntimeBridge(host, NONCE, { handshakeTimeoutMs: 500 });
+  await assert.rejects(() => bridge.whenReady(), /runtime_not_connected/);
+  await sleep(5);
+  assert.equal(host.closed, true);
+  await assert.rejects(() => bridge.previewStatus(), /runtime_not_connected/);
+  bridge.dispose();
+  stub.stop();
+});
+
+test('bridge fails closed when the embed never says hello', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed, { handshake: false });
+  const bridge = createEmbedRuntimeBridge(host, NONCE, { handshakeTimeoutMs: 30 });
+  await assert.rejects(() => bridge.whenReady(), /runtime_not_connected/);
+  assert.equal(host.closed, true);
+  bridge.dispose();
+  stub.stop();
+});
+
+test('sync-files round trip writes and deletes in the embed workspace', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed);
+  const bridge = createEmbedRuntimeBridge(host, NONCE);
+  await bridge.whenReady();
+  const applied = await bridge.syncFiles(
+    [
+      { path: 'src/main.ts', content: 'export {};' },
+      { path: 'README.md', content: '# demo' },
+    ],
+    ['old.ts'],
+  );
+  assert.deepEqual([...applied], ['src/main.ts', 'README.md', 'old.ts']);
+  assert.equal(stub.files.get('src/main.ts'), 'export {};');
+  assert.equal(stub.files.has('old.ts'), false);
+  bridge.dispose();
+  stub.stop();
+});
+
+test('run-command round trip returns the capped result payload', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed, { stdoutLength: RUN_COMMAND_MAX_OUTPUT_BYTES + 50 });
+  const bridge = createEmbedRuntimeBridge(host, NONCE);
+  await bridge.whenReady();
+  const result = await bridge.runCommand('node', ['--version'], 5000);
+  assert.equal(result.truncated, true);
+  assert.equal(result.stdout.length, RUN_COMMAND_MAX_OUTPUT_BYTES);
+  assert.equal(result.exitCode, 0);
+  const runMessage = host.sent.find((message) => (message as Record<string, unknown>)['type'] === 'run-command') as Record<string, unknown>;
+  assert.deepEqual(runMessage['args'], ['--version']);
+  bridge.dispose();
+  stub.stop();
+});
+
+test('aborting a run sends cancel-command and rejects as cancelled', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed, { hangRun: true });
+  const bridge = createEmbedRuntimeBridge(host, NONCE);
+  await bridge.whenReady();
+  const controller = new AbortController();
+  const pending = bridge.runCommand('sleep', [], 120_000, controller.signal);
+  await sleep(5);
+  controller.abort();
+  await assert.rejects(() => pending, /cancelled/);
+  await sleep(5);
+  assert.deepEqual(stub.cancelled.map((id) => Boolean(id)), [true]);
+  const cancelMessage = host.sent.find((message) => (message as Record<string, unknown>)['type'] === 'cancel-command') as Record<string, unknown>;
+  assert.equal(typeof cancelMessage['requestId'], 'string');
+  bridge.dispose();
+  stub.stop();
+});
+
+test('the embed-side timeout result surfaces as a rejected run', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed);
+  const bridge = createEmbedRuntimeBridge(host, NONCE);
+  await bridge.whenReady();
+  stub.stop();
+  embed.addEventListener('message', (event) => {
+    const message = event.data as Record<string, unknown>;
+    if (message['type'] === 'run-command') {
+      embed.postMessage({ type: 'result', requestId: message['requestId'], ok: false, error: 'timed_out' });
+    }
+  });
+  await assert.rejects(() => bridge.runCommand('node', [], 5000), /timed_out/);
+  bridge.dispose();
+});
+
+test('a bridge-level request timeout posts cancel-command and rejects as timed out', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed, { hangSync: true });
+  const bridge = createEmbedRuntimeBridge(host, NONCE, { requestTimeoutMs: 40 });
+  await bridge.whenReady();
+  await assert.rejects(() => bridge.syncFiles([{ path: 'a.ts', content: 'x' }], []), /timed_out/);
+  await sleep(5);
+  assert.equal(stub.received.some((entry) => entry.type === 'cancel-command'), true);
+  bridge.dispose();
+  stub.stop();
+});
+
+test('preview-status and read-console round trips parse embed payloads', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed);
+  const bridge = createEmbedRuntimeBridge(host, NONCE);
+  await bridge.whenReady();
+  const status = await bridge.previewStatus();
+  assert.equal(status.state, 'ready');
+  assert.equal(status.url, '/?__vv_port=4173');
+  const entries = await bridge.readConsole(5);
+  assert.deepEqual([...entries], [
+    { level: 'error', text: 'boom 0', atMs: 5 },
+    { level: 'error', text: 'boom 1', atMs: 6 },
+  ]);
+  const consoleMessage = host.sent.find((message) => (message as Record<string, unknown>)['type'] === 'read-console') as Record<string, unknown>;
+  assert.equal(consoleMessage['limit'], 5);
+  bridge.dispose();
+  stub.stop();
+});
+
+test('dispose closes the port, rejects pending work, and blocks new calls', async () => {
+  const [host, embed] = createLinkedPorts();
+  const stub = createEmbedStub(embed, { hangRun: true });
+  const bridge = createEmbedRuntimeBridge(host, NONCE);
+  await bridge.whenReady();
+  const pending = bridge.runCommand('sleep', [], 120_000);
+  bridge.dispose();
+  await assert.rejects(() => pending, /runtime_not_connected/);
+  assert.equal(host.closed, true);
+  await assert.rejects(() => bridge.previewStatus(), /runtime_not_connected/);
+  stub.stop();
+});
+
+// ---- tools ----------------------------------------------------------------------
+
+interface RecordingRegistry {
+  readonly registered: Array<{ name: string; tool: { execute: (input: unknown) => Promise<unknown> } }>;
+  readonly disposed: boolean[];
+}
+
+function makeRegistry(): RecordingRegistry & { readonly tools: VivariDshToolRegistry } {
+  const registered: RecordingRegistry['registered'] = [];
+  const disposed: boolean[] = [];
+  return {
+    registered,
+    disposed,
+    tools: {
+      register(tool: VivariDshToolDefinition): () => void {
+        const index = registered.length;
+        registered.push({ name: tool.name, tool: tool as { execute: (input: unknown) => Promise<unknown> } });
+        disposed.push(false);
+        return () => {
+          disposed[index] = true;
+        };
+      },
+    },
+  };
+}
+
+function makeStubBridge(failures: Partial<Record<string, Error>> = {}): VivariRuntimeBridge {
+  return {
+    async syncFiles(files) {
+      if (failures['sync'] !== undefined) throw failures['sync'];
+      return files.map((entry) => entry.path);
+    },
+    async runCommand(command, args, timeoutMs) {
+      if (failures['run'] !== undefined) throw failures['run'];
+      return { stdout: `${command} ${args.join(' ')}`.trim(), stderr: '', exitCode: 0, truncated: false, durationMs: 1 };
+    },
+    async previewStatus() {
+      if (failures['status'] !== undefined) throw failures['status'];
+      return { state: 'idle', url: null, message: null };
+    },
+    async readConsole(limit) {
+      if (failures['console'] !== undefined) throw failures['console'];
+      return Array.from({ length: limit ?? 0 }, (_, i) => ({ level: 'log', text: String(i), atMs: i }));
+    },
+  };
+}
+
+const TOOL_NAMES = [
+  VIVARI_SYNC_WORKSPACE_TOOL_NAME,
+  VIVARI_RUN_COMMAND_TOOL_NAME,
+  VIVARI_PREVIEW_STATUS_TOOL_NAME,
+  VIVARI_READ_CONSOLE_TOOL_NAME,
+];
+
+test('registerVivariTools registers the four standard tools and full disposal detaches them', () => {
+  const ctx = makeRegistry();
+  const dispose = registerVivariTools(ctx, makeStubBridge());
+  assert.deepEqual(ctx.registered.map((entry) => entry.name), TOOL_NAMES);
+  dispose();
+  assert.deepEqual(ctx.disposed, [true, true, true, true]);
+});
+
+test('vivari_sync_workspace forwards parsed files and delete lists, redacting bridge failures', async () => {
+  const ctx = makeRegistry();
+  registerVivariTools(ctx, makeStubBridge());
+  const tool = ctx.registered[0]?.tool;
+  if (tool === undefined) throw new Error('sync tool missing');
+  const good = await tool.execute({ files: [{ path: 'src/app.ts', content: 'x' }], deletePaths: ['old'] });
+  assert.deepEqual(good, { ok: true, appliedPaths: ['src/app.ts'] });
+  const failingCtx = makeRegistry();
+  registerVivariTools(failingCtx, makeStubBridge({ sync: new Error('EACCES: /root/.ssh') }));
+  const failingTool = failingCtx.registered[0]?.tool;
+  if (failingTool === undefined) throw new Error('failing sync tool missing');
+  const failed = (await failingTool.execute({})) as { ok: boolean; error: string };
+  assert.deepEqual(failed, { ok: false, error: `${VIVARI_SYNC_WORKSPACE_TOOL_NAME}: operation_failed` });
+  await assert.rejects(() => tool.execute({ files: [{ path: '../x', content: 'y' }] }), /unsafe_path/);
+  await assert.rejects(() => tool.execute('nope'), /plain object/);
+  const poisoned = JSON.parse('{"files":[],"deletePaths":[],"__proto__":{"a":1}}') as object;
+  await assert.rejects(() => tool.execute(poisoned), /prototype keys/);
+});
+
+test('vivari_run_command validates the command and applies the default timeout', async () => {
+  const ctx = makeRegistry();
+  let seenTimeout = 0;
+  let seenCommand = '';
+  const bridge: Parameters<typeof registerVivariTools>[1] = {
+    ...makeStubBridge(),
+    async runCommand(command, args, timeoutMs) {
+      seenCommand = command;
+      seenTimeout = timeoutMs;
+      return { stdout: `${command} ${args.join(' ')}`.trim(), stderr: '', exitCode: 0, truncated: false, durationMs: 1 };
+    },
+  };
+  registerVivariTools(ctx, bridge);
+  const runTool = ctx.registered[1]?.tool;
+  if (runTool === undefined) throw new Error('run tool missing');
+  const good = (await runTool.execute({ command: 'node', args: ['--version'] })) as { ok: boolean; result: { stdout: string } };
+  assert.equal(good.ok, true);
+  assert.equal(good.result.stdout, 'node --version');
+  assert.equal(seenCommand, 'node');
+  assert.equal(seenTimeout, 30_000);
+  await assert.rejects(() => runTool.execute({ command: 'rm -rf /' }), /unsafe_command/);
+  await assert.rejects(() => runTool.execute({ command: 'node', timeoutMs: 10 }), /invalid_timeout/);
+  const failed = (await runTool.execute({ command: 'node' })) as { ok: boolean; error: string };
+  assert.equal(failed.ok, true);
+  const failBridge = makeRegistry();
+  registerVivariTools(failBridge, makeStubBridge({ run: new Error('vivari_run_command: cancelled') }));
+  const cancelTool = failBridge.registered[1]?.tool;
+  if (cancelTool === undefined) throw new Error('cancel tool missing');
+  const cancelled = (await cancelTool.execute({ command: 'node' })) as { ok: boolean; error: string };
+  assert.deepEqual(cancelled, { ok: false, error: 'vivari_run_command: cancelled' });
+});
+
+test('vivari_preview_status and vivari_read_console validate limits and redact failures', async () => {
+  const ctx = makeRegistry();
+  registerVivariTools(ctx, makeStubBridge());
+  const statusTool = ctx.registered[2]?.tool;
+  if (statusTool === undefined) throw new Error('status tool missing');
+  const status = (await statusTool.execute({})) as { ok: boolean; preview: { state: string } };
+  assert.equal(status.ok, true);
+  assert.equal(status.preview.state, 'idle');
+  const consoleTool = ctx.registered[3]?.tool;
+  if (consoleTool === undefined) throw new Error('console tool missing');
+  const good = (await consoleTool.execute({ limit: 3 })) as { ok: boolean; entries: unknown[] };
+  assert.equal(good.ok, true);
+  assert.equal(good.entries.length, 3);
+  await assert.rejects(() => consoleTool.execute({ limit: 501 }), /invalid_limit/);
+  const failingCtx = makeRegistry();
+  registerVivariTools(failingCtx, makeStubBridge({ status: new Error('internal detail'), console: new Error('internal detail') }));
+  const failingStatus = failingCtx.registered[2]?.tool;
+  if (failingStatus === undefined) throw new Error('failing status tool missing');
+  const failedStatus = (await failingStatus.execute({})) as { ok: boolean; error: string };
+  assert.deepEqual(failedStatus, { ok: false, error: `${VIVARI_PREVIEW_STATUS_TOOL_NAME}: operation_failed` });
+  const failingConsole = failingCtx.registered[3]?.tool;
+  if (failingConsole === undefined) throw new Error('failing console tool missing');
+  const failedConsole = (await failingConsole.execute({})) as { ok: boolean; error: string };
+  assert.deepEqual(failedConsole, { ok: false, error: `${VIVARI_READ_CONSOLE_TOOL_NAME}: operation_failed` });
+});
+
+test('redactVivariToolError keeps only self-authored messages', () => {
+  assert.equal(redactVivariToolError(VIVARI_RUN_COMMAND_TOOL_NAME, new Error('vivari_run_command: cancelled')), 'vivari_run_command: cancelled');
+  assert.equal(redactVivariToolError(VIVARI_RUN_COMMAND_TOOL_NAME, new Error('EACCES: /root/.ssh/id_ed25519')), 'vivari_run_command: operation_failed');
+  assert.equal(redactVivariToolError(VIVARI_RUN_COMMAND_TOOL_NAME, 'string error'), 'vivari_run_command: operation_failed');
+});
+
+// ---- host wiring -----------------------------------------------------------------
+
+test('resolveVivariOrigin fails closed on missing and invalid origins', () => {
+  assert.deepEqual(resolveVivariOrigin({}), { configured: false, reason: 'missing' });
+  assert.deepEqual(resolveVivariOrigin({ vivariOrigin: '' }), { configured: false, reason: 'missing' });
+  assert.deepEqual(resolveVivariOrigin({ vivariOrigin: 'ftp://x' }), { configured: false, reason: 'invalid' });
+  const resolved = resolveVivariOrigin({ vivariOrigin: 'https://vivari.example' });
+  assert.equal(resolved.configured, true);
+  assert.equal(resolved.configured ? resolved.origin : '', 'https://vivari.example');
+});
+
+test('host apply registers nothing until an origin and a bridge both exist', () => {
+  const empty = makeRegistry();
+  applyHost(empty, {});
+  assert.equal(empty.registered.length, 0);
+  const invalid = makeRegistry();
+  applyHost(invalid, { vivariOrigin: 'http://vivari.example' });
+  assert.equal(invalid.registered.length, 0);
+  const noBridge = makeRegistry();
+  applyHost(noBridge, { vivariOrigin: ORIGIN });
+  assert.equal(noBridge.registered.length, 0);
+  const wired = makeRegistry();
+  const dispose = applyHost(wired, { vivariOrigin: ORIGIN, bridge: makeStubBridge() });
+  assert.deepEqual(wired.registered.map((entry) => entry.name), TOOL_NAMES);
+  dispose();
+  assert.deepEqual(wired.disposed, [true, true, true, true]);
+});
+
+// ---- panel slots ------------------------------------------------------------------
+
+interface RecordingPanelContext {
+  readonly injected: string[];
+  effects: Array<() => void>;
+}
+
+function makePanelContext(components: { readonly SidebarCell: unknown; readonly MainPanel: unknown }): RecordingPanelContext & Parameters<typeof registerVivariPanelSlots>[0] {
+  const injected: string[] = [];
+  const effects: Array<() => void> = [];
+  return {
+    injected,
+    effects,
+    effect(fn: () => () => void) {
+      effects.push(fn);
+      fn();
+    },
+    slots: {
+      inject(slotName, factory) {
+        injected.push(slotName);
+        factory();
+        return () => {};
+      },
+      register() {
+        return () => {};
+      },
+    },
+    ...components,
+  };
+}
+
+test('panel registers only the official sidebar.panellist and main slots', () => {
+  const components = { SidebarCell: 'cell', MainPanel: 'panel' };
+  const ctx = makePanelContext(components);
+  registerVivariPanelSlots(ctx, components);
+  assert.deepEqual(ctx.effects.length, 2);
+  assert.deepEqual([...ctx.injected].sort(), ['main', 'sidebar.panellist']);
+  assert.equal(ctx.injected.some((slot) => slot.startsWith('domon.')), false);
+});
+
+test('panel view model degrades to unconfigured and only builds embed URLs when configured', () => {
+  assert.deepEqual(buildVivariPanelViewModel(''), { status: 'unconfigured' });
+  assert.deepEqual(buildVivariPanelViewModel(undefined), { status: 'unconfigured' });
+  assert.deepEqual(buildVivariPanelViewModel('http://10.0.0.5'), { status: 'unconfigured' });
+  const configured = buildVivariPanelViewModel('https://vivari.example');
+  assert.deepEqual(configured, { status: 'configured', embedOrigin: 'https://vivari.example' });
+  assert.equal(buildVivariPanelEmbedUrl('https://vivari.example', NONCE), `https://vivari.example/embed/?handshake=${NONCE}`);
+  assert.equal(buildVivariPanelEmbedUrl('', NONCE), null);
+});
+
+// ---- package-level hygiene scans ---------------------------------------------------
+
+function listSourceFiles(): string[] {
+  return readdirSync(SRC_DIR).filter((name) => name.endsWith('.ts')).map((name) => join(SRC_DIR, name));
+}
+
+test('bundle src carries zero node:* imports and zero hardcoded production origins', () => {
+  for (const file of listSourceFiles()) {
+    const source = readFileSync(file, 'utf8');
+    assert.equal(/from\s+['"]node:/.test(source), false, `${file} imports node:*`);
+    assert.equal(/import\(\s*['"]node:/.test(source), false, `${file} dynamic-imports node:*`);
+    assert.equal(source.includes('vivari.aiapp'), false, `${file} hardcodes the production origin`);
+    assert.equal(source.includes('domon.'), false, `${file} references a private domon slot`);
+  }
+  assert.equal(listSourceFiles().length >= 6, true, 'expected the six bundle source files');
+});
+
+test('bundle sources and tests carry zero forbidden strings', () => {
+  const files = [...listSourceFiles(), join(HERE, 'vivari-dsh-bundle.test.ts')];
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8');
+    for (const forbidden of [['laimon', 'comfy'].join('-'), ['cf', 'gitea'].join('-'), ['ComfyUI', 'frontend'].join('_'), ['', 'home', ''].join('/')]) {
+      assert.equal(source.includes(forbidden), false, `${file} contains a forbidden string`);
+    }
+    for (const banned of [['as', 'any'].join(' '), ['as', 'unknown', 'as'].join(' '), '@ts-' + 'ignore', '@ts-' + 'expect-error']) {
+      assert.equal(source.includes(banned), false, `${file} contains ${banned}`);
+    }
+  }
+});
+
+test('bundle locales keep 1:1 en/zh key parity with non-empty values', () => {
+  const en = JSON.parse(readFileSync(join(PKG_DIR, 'locale', 'en.json'), 'utf8')) as Record<string, string>;
+  const zh = JSON.parse(readFileSync(join(PKG_DIR, 'locale', 'zh.json'), 'utf8')) as Record<string, string>;
+  const enKeys = Object.keys(en).sort();
+  const zhKeys = Object.keys(zh).sort();
+  assert.deepEqual(enKeys, zhKeys);
+  assert.ok(enKeys.length > 0);
+  for (const key of enKeys) {
+    assert.equal(typeof en[key], 'string');
+    assert.equal((en[key] ?? '').length > 0, true, `en locale ${key} is empty`);
+    assert.equal((zh[key] ?? '').length > 0, true, `zh locale ${key} is empty`);
+  }
+});
