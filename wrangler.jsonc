@@ -1,0 +1,24 @@
+{
+  "name": "aiapp-vivari-site",
+  "main": "packages/vivari-site/src/worker.ts",
+  "compatibility_date": "2026-07-12",
+  "observability": { "enabled": true },
+  "vars": {
+    "VIVARI_EMBED_ALLOWED_ORIGINS": ""
+  },
+  "env": {
+    "production": {
+      "name": "aiapp-vivari-prod",
+      "workers_dev": false,
+      "routes": [
+        {
+          "pattern": "vivari.aiapp.run",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "VIVARI_EMBED_ALLOWED_ORIGINS": "https://domon.ai,https://domon.aiapp.run"
+      }
+    }
+  }
+}

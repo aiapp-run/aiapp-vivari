@@ -1,0 +1,36 @@
+{
+  "name": "@aiapp-vivari/dsh-bundle",
+  "version": "0.1.0",
+  "description": "Vivari browser-runtime iframe bridge and AI Agent tools bundle for DSH.",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "main": "lib/host.js",
+  "types": "lib/host.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/host.d.ts",
+      "default": "./lib/host.js"
+    },
+    "./client": {
+      "types": "./lib/client.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./protocol": {
+      "types": "./lib/protocol.d.ts",
+      "default": "./lib/protocol.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}

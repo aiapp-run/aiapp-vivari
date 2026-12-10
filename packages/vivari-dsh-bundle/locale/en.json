@@ -1,0 +1,8 @@
+{
+  "vivari.panel.title": "Vivari Preview",
+  "vivari.panel.openStudio": "Open in Vivari Studio",
+  "vivari.panel.unconfigured": "Vivari runtime origin is not configured.",
+  "vivari.panel.connecting": "Connecting to Vivari runtime...",
+  "vivari.panel.ready": "Vivari runtime ready",
+  "vivari.panel.error": "Vivari runtime unavailable"
+}

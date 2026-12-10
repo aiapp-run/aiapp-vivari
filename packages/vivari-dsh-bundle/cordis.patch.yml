@@ -1,0 +1,3 @@
+- insert:
+    - id: vivari-runtime-bundle
+      name: '@aiapp-vivari/dsh-bundle'

@@ -1,0 +1,8 @@
+{
+  "vivari.panel.title": "Vivari 预览",
+  "vivari.panel.openStudio": "在 Vivari Studio 中打开",
+  "vivari.panel.unconfigured": "尚未配置 Vivari 运行时来源。",
+  "vivari.panel.connecting": "正在连接 Vivari 运行时...",
+  "vivari.panel.ready": "Vivari 运行时已就绪",
+  "vivari.panel.error": "Vivari 运行时不可用"
+}

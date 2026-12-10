@@ -1,0 +1,12 @@
+{
+  "name": "@aiapp-vivari/site",
+  "version": "0.1.0",
+  "description": "Single-origin Vivari Studio, /embed/ surface, and clientId-routed preview Service Worker.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./worker": "./src/worker.ts",
+    "./headers": "./src/headers.ts",
+    "./preview-sw-router": "./src/preview-sw-router.ts"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "aiapp-vivari",
+  "version": "0.1.0",
+  "description": "Vivari browser-runtime AIApp: standalone Vivari Studio, single-origin clientId-routed preview SW, and standard DSH plugin bundle.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-transform-types --test --test-concurrency=1 packages/vivari-site/tests/*.test.ts packages/vivari-dsh-bundle/tests/*.test.ts",
+    "verify": "pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.0",
+    "typescript": "^5.9.0"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+lib/
+.local/
+.wrangler/
+*.tsbuildinfo
+*.log
+.DS_Store

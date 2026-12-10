@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": [
+    "packages/vivari-site/src/**/*.ts",
+    "packages/vivari-site/tests/**/*.ts",
+    "packages/vivari-dsh-bundle/src/**/*.ts",
+    "packages/vivari-dsh-bundle/tests/**/*.ts"
+  ]
+}
