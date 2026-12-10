@@ -81,6 +81,29 @@ describe('local HTTP parity over real TCP', () => {
     }
   });
 
+  it('serves bilingual studio and embed shells over TCP with unchanged isolation headers', async () => {
+    const zhStudio = await fetch(`${fixedServer.origin}/?lang=zh`);
+    assert.equal(zhStudio.status, 200);
+    assert.match(await zhStudio.text(), /集成 IDE/);
+    assert.equal(zhStudio.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.equal(zhStudio.headers.get('x-frame-options'), 'DENY');
+    const acceptZh = await fetch(`${fixedServer.origin}/studio/`, { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } });
+    assert.match(await acceptZh.text(), /集成 IDE/);
+    const fallback = await fetch(`${fixedServer.origin}/?lang=ja`);
+    assert.match(await fallback.text(), /Integrated IDE/);
+    const zhEmbed = await fetch(`${fixedServer.origin}/embed/?lang=zh`);
+    assert.equal(zhEmbed.status, 200);
+    assert.match(await zhEmbed.text(), /跨源隔离/);
+    assert.equal(zhEmbed.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
+    assert.equal(zhEmbed.headers.get('content-security-policy'), 'frame-ancestors https://domon.ai https://domon.aiapp.run');
+  });
+
+  it('rejects POST /embed/?lang=zh with 405 while keeping GET bilingual', async () => {
+    const post = await fetch(`${fixedServer.origin}/embed/?lang=zh`, { method: 'POST' });
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('allow'), 'GET, HEAD');
+  });
+
   it('serves /embed/bridge.js over TCP with the embedded isolation set and no-store', async () => {
     const res = await fetch(`${fixedServer.origin}/embed/bridge.js`);
     assert.equal(res.status, 200);
@@ -181,7 +204,7 @@ describe('local HTTP parity over real TCP', () => {
   it('is parity-locked with the worker handler on status and every header', async () => {
     const env: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: ALLOWLIST };
     const transportHeaders = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'date']);
-    for (const pathname of ['/', '/studio/deep', '/embed', '/embed/panel', '/embed/bridge.js', '/embed/runtime-config.json', '/sw.js', '/health', '/nope']) {
+    for (const pathname of ['/', '/studio/deep', '/embed', '/embed/panel', '/embed/bridge.js', '/embed/runtime-config.json', '/sw.js', '/health', '/nope', '/?lang=zh']) {
       const overTcp = await fetch(`${fixedServer.origin}${pathname}`);
       const direct = handleVivariSiteRequest(new Request(`${fixedServer.origin}${pathname}`), env);
       assert.equal(overTcp.status, direct.status, pathname);

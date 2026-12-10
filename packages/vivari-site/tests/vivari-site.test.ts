@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { EMBED_ALLOWED_ORIGINS_VAR, embedFrameAncestors, parseEmbedAllowedOrigins } from '../src/headers.ts';
 import { buildEmbedBridgeScript } from '../src/embed-bridge-script.ts';
+import { buildEmbedShell, buildStudioShell, escapeHtml, resolveShellLocale } from '../src/shells.ts';
 import workerDefault, { handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
 import { buildPreviewServiceWorkerScript } from '../src/preview-sw-script.ts';
 import {
@@ -92,6 +93,84 @@ describe('vivari-site worker routes', () => {
     assert.equal(res.status, 200);
     assert.equal(await res.text(), '');
     assert.equal(res.headers.get('content-type'), 'application/json; charset=utf-8');
+  });
+
+  it('serves bilingual studio and embed shells driven by lang override and Accept-Language', () => {
+    const studioEn = buildStudioShell('en');
+    const studioZh = buildStudioShell('zh');
+    const embedEn = buildEmbedShell('en');
+    const embedZh = buildEmbedShell('zh');
+    for (const [shell, locale] of [[studioEn, 'en'], [studioZh, 'zh'], [embedEn, 'en'], [embedZh, 'zh']] as const) {
+      assert.equal(shell.includes(`<html lang="${locale}">`), true);
+      assert.equal(/<script(?![^>]*src=)/i.test(shell), false, `${locale} shell must have no inline script tags`);
+      assert.equal(/\son\w+\s*=/i.test(shell), false, `${locale} shell must have no inline handlers`);
+      assert.equal(shell.includes('javascript:'), false);
+    }
+    assert.match(studioEn, /Integrated IDE/);
+    assert.match(studioZh, /集成 IDE/);
+    assert.match(studioEn, /href="\/sw\.js"/);
+    assert.match(studioZh, /href="\/sw\.js"/);
+    assert.equal(embedEn.includes('<script type="module" src="/embed/bridge.js"></script>'), true);
+    assert.equal(embedZh.includes('<script type="module" src="/embed/bridge.js"></script>'), true);
+    assert.equal((embedEn.match(/<script\b/g) ?? []).length, 1);
+    assert.equal((embedZh.match(/<script\b/g) ?? []).length, 1);
+    assert.match(embedEn, /cross-origin-isolated/);
+    assert.match(embedZh, /跨源隔离/);
+    assert.match(embedEn, /href="\/studio\/"/);
+    assert.match(embedZh, /href="\/studio\/"/);
+    assert.ok(embedEn.includes('data-vivari-runtime-status'));
+    assert.ok(embedZh.includes('data-vivari-console'));
+  });
+
+  it('resolves the shell locale fail-closed from the lang override and Accept-Language', () => {
+    assert.equal(resolveShellLocale('zh', undefined), 'zh');
+    assert.equal(resolveShellLocale('en', 'zh-CN,zh;q=0.9'), 'en');
+    assert.equal(resolveShellLocale(undefined, 'zh-CN,zh;q=0.9,en;q=0.8'), 'zh');
+    assert.equal(resolveShellLocale(undefined, 'en-US,en;q=0.9'), 'en');
+    assert.equal(resolveShellLocale(undefined, 'fr-FR,fr;q=0.9'), 'en');
+    assert.equal(resolveShellLocale(undefined, undefined), 'en');
+    for (const hostile of ['ja', '../en', `${'x'.repeat(600)}`, '\u0000zh', null, 42]) {
+      assert.equal(resolveShellLocale(hostile, 'en'), 'en', String(hostile));
+      assert.equal(resolveShellLocale(undefined, hostile as string), 'en', String(hostile));
+    }
+    assert.equal(resolveShellLocale('ZH', 'en'), 'en');
+    assert.equal(resolveShellLocale('zh-CN', 'en'), 'en');
+    assert.equal(resolveShellLocale(undefined, 'ZH'), 'zh');
+    assert.equal(resolveShellLocale(undefined, 'zh-CN'), 'zh');
+    assert.equal(resolveShellLocale(undefined, "zh; junk-param(')"), 'zh');
+    assert.equal(resolveShellLocale(undefined, 'zh;q=0.1,en;q=0.9'), 'en');
+  });
+
+  it('escapes shell text strictly and keeps the built documents free of handler attributes', () => {
+    assert.equal(escapeHtml('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
+    assert.equal(escapeHtml('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
+    assert.equal(escapeHtml(`"'><&`), '&quot;&#39;&gt;&lt;&amp;');
+    assert.equal(escapeHtml('normal text stays'), 'normal text stays');
+    assert.equal(escapeHtml('bad\u0000control'), '');
+    assert.equal(escapeHtml(42), '');
+    assert.equal(escapeHtml(null), '');
+    const hostileShell = buildStudioShell('en') + buildEmbedShell('zh');
+    assert.equal(/on(?:error|load|click)\s*=\s*['"a-z]/i.test(hostileShell), false);
+    assert.equal(hostileShell.includes('javascript:'), false);
+  });
+
+  it('serves locale-selected shells through the worker with unchanged isolation headers', async () => {
+    const zhStudio = handleVivariSiteRequest(new Request(`${ORIGIN}/?lang=zh`), NO_ENV);
+    assert.equal(zhStudio.status, 200);
+    assert.match(await zhStudio.text(), /集成 IDE/);
+    assert.equal(zhStudio.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.equal(zhStudio.headers.get('x-frame-options'), 'DENY');
+    const enStudio = handleVivariSiteRequest(new Request(`${ORIGIN}/studio/?lang=ja`), NO_ENV);
+    assert.match(await enStudio.text(), /Integrated IDE/);
+    const acceptZh = handleVivariSiteRequest(new Request(`${ORIGIN}/studio/`, { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } }), NO_ENV);
+    assert.match(await acceptZh.text(), /集成 IDE/);
+    const zhEmbed = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/?lang=zh`), NO_ENV);
+    assert.match(await zhEmbed.text(), /跨源隔离/);
+    assert.equal(zhEmbed.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
+    assert.equal(zhEmbed.headers.get('content-security-policy'), "frame-ancestors 'none'");
+    const bridgeResponse = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/bridge.js`), NO_ENV);
+    assert.equal(bridgeResponse.status, 200);
+    assert.ok((await bridgeResponse.text()).includes('vivari-embed/1'));
   });
 
   it('serves /embed/bridge.js with the embedded isolation set and a self-contained handshake payload', async () => {
@@ -617,6 +696,7 @@ describe('static zero-node: import graph and pstack hygiene over packages/vivari
     'preview-sw-script.ts',
     'embed-bridge.ts',
     'embed-bridge-script.ts',
+    'shells.ts',
     'worker.ts',
   ] as const;
 
