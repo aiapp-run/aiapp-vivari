@@ -1,0 +1,171 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { EMBED_ALLOWED_ORIGINS_VAR, baselineSecurityHeaders } from './headers.ts';
+import { handleVivariSiteRequest, type VivariSiteEnv } from './worker.ts';
+
+export interface StartVivariSiteServerOptions {
+  /** Explicit fixed port inside the seat/dev allocation, or 0 for an
+   * ephemeral bind. The server always binds exactly 127.0.0.1. */
+  readonly port: number;
+  /** Raw `VIVARI_EMBED_ALLOWED_ORIGINS` value; falls back to the process
+   * environment when omitted. Parsed fail-closed by the shared handler. */
+  readonly embedAllowedOrigins?: string;
+}
+
+export interface VivariSiteServer {
+  readonly origin: string;
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+const REQUEST_BODY_MAX_BYTES = 1024 * 1024;
+const REQUEST_HEADERS_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+
+const PLAIN_TEXT_HEADERS = Object.freeze({
+  ...baselineSecurityHeaders,
+  'content-type': 'text/plain; charset=utf-8',
+  'cache-control': 'no-store',
+});
+
+/** The guarded boundary every local request travels through: the exact
+ * `worker.ts` handler with a fail-closed 500 that never leaks stacks,
+ * messages, or filesystem paths. */
+export async function serveVivariRequest(request: Request, env: VivariSiteEnv): Promise<Response> {
+  try {
+    return handleVivariSiteRequest(request, env);
+  } catch {
+    return new Response('Internal Server Error\n', { status: 500, headers: { ...PLAIN_TEXT_HEADERS } });
+  }
+}
+
+type BoundedBody = { readonly kind: 'none' } | { readonly kind: 'drained' } | { readonly kind: 'too_large' };
+
+function drainBoundedBody(req: IncomingMessage): Promise<BoundedBody> {
+  const method = (req.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return Promise.resolve({ kind: 'none' });
+  return new Promise((resolve) => {
+    let total = 0;
+    let settled = false;
+    const finish = (result: BoundedBody): void => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.byteLength;
+      if (total > REQUEST_BODY_MAX_BYTES) finish({ kind: 'too_large' });
+    });
+    req.on('end', () => finish({ kind: 'drained' }));
+    req.on('error', () => finish({ kind: 'drained' }));
+  });
+}
+
+function nodeRequestToFetch(req: IncomingMessage, origin: string): Request | null {
+  const target = req.url ?? '';
+  if (!target.startsWith('/')) return null;
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value === undefined) continue;
+    if (name === 'host' || name === 'connection' || name === 'content-length' || name === 'transfer-encoding') continue;
+    for (const single of Array.isArray(value) ? value : [value]) {
+      headers.append(name, single);
+    }
+  }
+  const method = (req.method ?? 'GET').toUpperCase();
+  return new Request(`${origin}${target}`, { method, headers });
+}
+
+async function writeNodeResponse(res: ServerResponse, response: Response): Promise<void> {
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, name) => {
+    headers[name] = value;
+  });
+  res.writeHead(response.status, headers);
+  if (response.body === null) {
+    res.end();
+    return;
+  }
+  res.end(Buffer.from(await response.arrayBuffer()));
+}
+
+function writeTextStatus(res: ServerResponse, status: number, body: string): void {
+  res.writeHead(status, {
+    ...PLAIN_TEXT_HEADERS,
+    'content-length': String(Buffer.byteLength(body)),
+    connection: 'close',
+  });
+  res.end(body);
+}
+
+async function handleNodeRequest(req: IncomingMessage, res: ServerResponse, env: VivariSiteEnv, origin: string): Promise<void> {
+  try {
+    const request = nodeRequestToFetch(req, origin);
+    if (request === null) {
+      writeTextStatus(res, 400, 'Bad Request\n');
+      return;
+    }
+    const body = await drainBoundedBody(req);
+    if (body.kind === 'too_large') {
+      writeTextStatus(res, 413, 'Payload Too Large\n');
+      return;
+    }
+    const response = await serveVivariRequest(request, env);
+    await writeNodeResponse(res, response);
+  } catch {
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    res.writeHead(500, { ...PLAIN_TEXT_HEADERS, 'content-length': String(Buffer.byteLength('Internal Server Error\n')) });
+    res.end('Internal Server Error\n');
+  }
+}
+
+/** Local Node HTTP dev server mirroring the Cloudflare Worker entry: every
+ * request is answered by the exact `worker.ts` handler over real TCP on
+ * 127.0.0.1, with bounded bodies/timeouts, fail-closed error containment,
+ * and a clean close that leaves zero lingering sockets. */
+export async function startVivariSiteServer(options: StartVivariSiteServerOptions): Promise<VivariSiteServer> {
+  const port = options.port;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error('The Vivari site server requires a port between 0 and 65535.');
+  }
+  const embedAllowedOrigins = options.embedAllowedOrigins ?? process.env[EMBED_ALLOWED_ORIGINS_VAR];
+  const env: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: embedAllowedOrigins };
+
+  const originRef: { origin: string } = { origin: `http://127.0.0.1:${port}` };
+  const server: Server = createServer((req, res) => {
+    void handleNodeRequest(req, res, env, originRef.origin);
+  });
+  server.headersTimeout = REQUEST_HEADERS_TIMEOUT_MS;
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.on('clientError', (_err, socket) => {
+    if (socket.writable) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+      return;
+    }
+    socket.destroy();
+  });
+
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve());
+  });
+  const address = server.address();
+  if (address === null || typeof address === 'string') {
+    await close();
+    throw new Error('The Vivari site server failed to report its bound address.');
+  }
+  originRef.origin = `http://127.0.0.1:${address.port}`;
+  return { origin: originRef.origin, port: address.port, close };
+}
