@@ -9,6 +9,7 @@ const LOOPBACK_ORIGIN_RE = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}$/
 const CORE_DIST_ENTRIES = [
   'dist/build/index.js',
   'dist/contracts/plugin-layers.js',
+  'dist/contracts/hash.js',
   'dist/runtime/hosted-entry.js',
   'dist/build/dual-namespace-guard.js',
 ]
@@ -34,6 +35,7 @@ export async function importAiappCore(coreDir = resolveAiappCoreDir()) {
   }
   const build = await import(pathToFileURL(join(coreDir, 'dist/build/index.js')).href)
   const layers = await import(pathToFileURL(join(coreDir, 'dist/contracts/plugin-layers.js')).href)
+  const hash = await import(pathToFileURL(join(coreDir, 'dist/contracts/hash.js')).href)
   const runtime = await import(pathToFileURL(join(coreDir, 'dist/runtime/hosted-entry.js')).href)
   const guard = await import(pathToFileURL(join(coreDir, 'dist/build/dual-namespace-guard.js')).href)
   return {
@@ -41,6 +43,7 @@ export async function importAiappCore(coreDir = resolveAiappCoreDir()) {
     buildApp: build.buildApp,
     auditLayer1StaticFirstScreen: layers.auditLayer1StaticFirstScreen,
     DEFAULT_FORBIDDEN_PRIVATE_MARKERS: layers.DEFAULT_FORBIDDEN_PRIVATE_MARKERS,
+    digestOf: hash.digestOf,
     handleHostedRequest: runtime.handleHostedRequest,
     validatePluginDirDualNamespaces: guard.validatePluginDirDualNamespaces,
   }
@@ -110,6 +113,56 @@ export async function packVivariCandidate(options = {}) {
     hostedOriginAllowlist,
     shellAudit: verdict,
     shellDigest: shell.digest,
+  }
+}
+
+export async function stageVivariCandidateDirectory(options = {}) {
+  const { digestOf } = await importAiappCore(options.coreDir)
+  const repoRoot = resolve(options.repoRoot ?? REPO_ROOT)
+  const origin = options.origin ?? DEFAULT_LOCAL_ORIGIN
+  const candidateRoot = resolve(options.outDir ?? join(repoRoot, 'out/vivari-candidate'))
+  const packed = await packVivariCandidate({
+    origin,
+    outDir: join(candidateRoot, 'built'),
+    repoRoot,
+    ...(options.coreDir === undefined ? {} : { coreDir: options.coreDir }),
+  })
+  const candidateDir = join(candidateRoot, 'candidate')
+  const artifactsDir = join(candidateDir, 'artifacts')
+  mkdirSync(artifactsDir, { recursive: true })
+  writeFileSync(join(candidateDir, 'lock.json'), packed.lockBytes)
+  for (const artifact of packed.lock.artifacts) {
+    const hex = artifact.digest.slice('sha256:'.length)
+    writeFileSync(join(artifactsDir, hex), readFileSync(join(packed.outDir, 'artifacts', hex)))
+  }
+  const candidateManifest = {
+    schema: 'app-candidate.v1',
+    appId: packed.lock.app.id,
+    appVersion: options.appVersion ?? '0.1.0',
+    environment: packed.lock.app.environment,
+    releaseId: packed.releaseId,
+    lockDigest: packed.releaseId,
+    lockFileSha256: digestOf(packed.lockBytes),
+    workDir: '.',
+    lockPath: 'lock.json',
+    kernelVersion: packed.lock.kernel.version,
+    allowedOrigins: [origin],
+    sourceMode: 'core-build',
+    artifacts: packed.lock.artifacts.map((artifact) => ({
+      role: artifact.role,
+      path: `artifacts/${artifact.digest.slice('sha256:'.length)}`,
+      sha256: artifact.digest,
+      mediaType: artifact.mediaType,
+      byteSize: artifact.byteSize,
+    })),
+  }
+  writeFileSync(join(candidateDir, 'candidate.json'), `${JSON.stringify(candidateManifest, null, 2)}\n`, 'utf8')
+  return {
+    ...packed,
+    candidateRoot,
+    workRoot: candidateRoot,
+    candidateDir,
+    candidateManifest,
   }
 }
 
