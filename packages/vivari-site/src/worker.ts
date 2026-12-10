@@ -1,4 +1,6 @@
 import { EMBED_ALLOWED_ORIGINS_VAR, VIVARI_HEADER_POLICY, methodNotAllowedHeaders, parseEmbedAllowedOrigins } from './headers.ts';
+import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_PATH } from './embed-bridge-script.ts';
+import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
 
 export interface VivariSiteEnv {
@@ -76,7 +78,22 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   }
   if (pathname === '/embed' || pathname.startsWith('/embed/')) {
     const allowedOrigins = parseEmbedAllowedOrigins(env?.[EMBED_ALLOWED_ORIGINS_VAR]);
-    return withHeaders(bodyFor(EMBED_SHELL_HTML), 200, { ...VIVARI_HEADER_POLICY.embed(allowedOrigins), 'content-type': 'text/html; charset=utf-8' });
+    const embedHeaders = { ...VIVARI_HEADER_POLICY.embed(allowedOrigins) };
+    if (pathname === EMBED_BRIDGE_SCRIPT_PATH) {
+      return withHeaders(bodyFor(buildEmbedBridgeScript()), 200, {
+        ...embedHeaders,
+        'content-type': 'text/javascript; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+    }
+    if (pathname === EMBED_RUNTIME_CONFIG_PATH) {
+      return withHeaders(
+        bodyFor(JSON.stringify({ protocol: VIVARI_EMBED_PROTOCOL_VERSION, allowedParentOrigins: allowedOrigins }) + '\n'),
+        200,
+        { ...embedHeaders, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      );
+    }
+    return withHeaders(bodyFor(EMBED_SHELL_HTML), 200, { ...embedHeaders, 'content-type': 'text/html; charset=utf-8' });
   }
   return withHeaders(bodyFor('Not Found\n'), 404, VIVARI_HEADER_POLICY.baseline);
 }

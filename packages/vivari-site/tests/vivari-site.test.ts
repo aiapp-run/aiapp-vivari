@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { EMBED_ALLOWED_ORIGINS_VAR, embedFrameAncestors, parseEmbedAllowedOrigins } from '../src/headers.ts';
+import { buildEmbedBridgeScript } from '../src/embed-bridge-script.ts';
 import workerDefault, { handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
 import { buildPreviewServiceWorkerScript } from '../src/preview-sw-script.ts';
 import {
@@ -91,6 +92,48 @@ describe('vivari-site worker routes', () => {
     assert.equal(res.status, 200);
     assert.equal(await res.text(), '');
     assert.equal(res.headers.get('content-type'), 'application/json; charset=utf-8');
+  });
+
+  it('serves /embed/bridge.js with the embedded isolation set and a self-contained handshake payload', async () => {
+    const res = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/bridge.js`), NO_ENV);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(res.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
+    assert.equal(res.headers.get('cross-origin-embedder-policy'), 'require-corp');
+    assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'");
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const script = await res.text();
+    assert.ok(script.includes("'vivari-embed/1'"));
+    assert.ok(script.includes("type: 'hello'"));
+    assert.ok(script.includes("type !== 'ready'"));
+    assert.ok(script.includes('/embed/runtime-config.json'));
+    assert.ok(script.includes('__vivariEmbedBridge'));
+    assert.equal(/node:/i.test(script), false);
+    const post = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/bridge.js`, { method: 'POST' }), NO_ENV);
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('allow'), 'GET, HEAD');
+  });
+
+  it('serves /embed/runtime-config.json with the parsed allowlist and fails closed when unset', async () => {
+    const configured: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: 'https://domon.ai, https://domon.aiapp.run' };
+    const res = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/runtime-config.json`), configured);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/json; charset=utf-8');
+    assert.equal(res.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
+    assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.equal(res.headers.get('content-security-policy'), 'frame-ancestors https://domon.ai https://domon.aiapp.run');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await res.json(), {
+      protocol: 'vivari-embed/1',
+      allowedParentOrigins: ['https://domon.ai', 'https://domon.aiapp.run'],
+    });
+    const bare = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/runtime-config.json`), NO_ENV);
+    assert.deepEqual(await bare.json(), { protocol: 'vivari-embed/1', allowedParentOrigins: [] });
+    const post = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/runtime-config.json`, { method: 'POST' }), NO_ENV);
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('allow'), 'GET, HEAD');
   });
 
   it('serves / and /studio/* with the Studio isolation header set', async () => {
@@ -568,7 +611,14 @@ describe('generated preview service worker and library script', () => {
 });
 
 describe('static zero-node: import graph and pstack hygiene over packages/vivari-site/src', () => {
-  const sourceFiles = ['headers.ts', 'preview-sw-router.ts', 'preview-sw-script.ts', 'worker.ts'] as const;
+  const sourceFiles = [
+    'headers.ts',
+    'preview-sw-router.ts',
+    'preview-sw-script.ts',
+    'embed-bridge.ts',
+    'embed-bridge-script.ts',
+    'worker.ts',
+  ] as const;
 
   it('imports nothing from node:* in any src file (Workers + browser SW native)', () => {
     for (const file of sourceFiles) {
@@ -602,6 +652,150 @@ describe('static zero-node: import graph and pstack hygiene over packages/vivari
         );
         assert.ok(!specifier.includes('vivari-dsh-bundle'), `${file} crosses into the z4-owned bundle`);
       }
+    }
+  });
+});
+
+describe('/embed/bridge.js payload behavior', () => {
+  const NONCE = 'ab12cd34'.repeat(4);
+  const PARENT_ORIGIN = 'https://domon.ai';
+
+  interface StubPort {
+    messages: unknown[];
+    listeners: Array<(event: { readonly data: unknown }) => void>;
+    start(): void;
+    close(): void;
+    postMessage(message: unknown): void;
+    addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+    removeEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+    deliver(data: unknown): void;
+  }
+
+  function createStubPort(): StubPort {
+    const port: StubPort = {
+      messages: [],
+      listeners: [],
+      start(): void {},
+      close(): void {},
+      postMessage(message: unknown): void {
+        port.messages.push(message);
+      },
+      addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void {
+        if (type === 'message') port.listeners.push(listener);
+      },
+      removeEventListener(): void {},
+      deliver(data: unknown): void {
+        for (const listener of [...port.listeners]) listener({ data });
+      },
+    };
+    return port;
+  }
+
+  interface StubSelf {
+    listeners: Array<(event: { readonly data: unknown }) => void>;
+    location: { href: string };
+    fetchCalls: string[];
+    __vivariEmbedBridge?: { protocol: string; nonce: string | null; connected: Promise<void> };
+    __vivariEmbedRuntime?: unknown;
+    addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+    removeEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+    dispatch(data: unknown): void;
+  }
+
+  function createStubSelf(href: string): StubSelf {
+    const listeners: Array<(event: { readonly data: unknown }) => void> = [];
+    const stub: StubSelf = {
+      listeners,
+      location: { href },
+      fetchCalls: [],
+      addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void {
+        if (type === 'message') listeners.push(listener);
+      },
+      removeEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void {
+        const at = listeners.indexOf(listener);
+        if (at >= 0) listeners.splice(at, 1);
+      },
+      dispatch(event: { readonly data: unknown }): void {
+        for (const listener of [...listeners]) listener(event);
+      },
+    };
+    return stub;
+  }
+
+  function evaluateScript(stub: StubSelf, config: unknown): void {
+    const script = buildEmbedBridgeScript();
+    const fetchImpl = (url: string): Promise<{ json(): Promise<unknown> }> => {
+      stub.fetchCalls.push(url);
+      return Promise.resolve({ json: async () => config });
+    };
+    new Function('self', 'fetch', script)(stub, fetchImpl);
+  }
+
+  it('hands the connected session to the page after the origin-gated nonce handshake', async () => {
+    const stub = createStubSelf(`https://vivari.aiapp.run/embed/?handshake=${'ab12cd34'.repeat(4)}`);
+    evaluateScript(stub, { protocol: 'vivari-embed/1', allowedParentOrigins: [PARENT_ORIGIN] });
+    assert.equal(stub.__vivariEmbedBridge?.protocol, 'vivari-embed/1');
+    assert.equal(stub.__vivariEmbedBridge?.nonce, NONCE);
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    assert.deepEqual(stub.fetchCalls, ['/embed/runtime-config.json']);
+    assert.equal(stub.listeners.length, 2);
+
+    const port = createStubPort();
+    stub.dispatch({ origin: 'https://evil.example', data: {}, ports: [port] });
+    assert.deepEqual(port.messages, []);
+
+    stub.dispatch({ origin: PARENT_ORIGIN, data: {}, ports: [port] });
+    assert.equal((port.messages[0] as { type?: string } | undefined)?.type, 'hello');
+    assert.equal((port.messages[0] as { nonce?: string } | undefined)?.nonce, NONCE);
+
+    port.deliver({ type: 'ready', protocol: 'vivari-embed/1', nonce: NONCE });
+    await stub.__vivariEmbedBridge?.connected;
+
+    stub.__vivariEmbedRuntime = { handleRequest: async (request: { type: string }) => ({ echoed: request.type }) };
+    stub.dispatch({ data: { type: 'preview-status', requestId: 'st-1' } });
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    const envelope = port.messages.at(-1) as { type?: string; requestId?: string; ok?: boolean; payload?: unknown } | undefined;
+    assert.ok(envelope !== undefined);
+    assert.equal(envelope.type, 'result');
+    assert.equal(envelope.requestId, 'st-1');
+    assert.equal(envelope.ok, true);
+    assert.deepEqual(envelope.payload, { echoed: 'preview-status' });
+
+    stub.dispatch({ data: { type: 'unknown-thing', requestId: 'st-2' } });
+    stub.dispatch({ data: { type: 'preview-status', requestId: '../bad' } });
+    stub.dispatch({ data: { type: 'preview-status', requestId: 'st-3' } });
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    const results = port.messages.filter((entry) => (entry as { requestId?: string }).requestId === 'st-3');
+    assert.equal(results.length, 1);
+    const st3 = results.at(0) as { ok?: boolean } | undefined;
+    assert.ok(st3 !== undefined);
+    assert.equal(st3.ok, true);
+  });
+
+  it('answers requests with a redacted failure when no runtime adapter is plugged', async () => {
+    const stub = createStubSelf(`https://vivari.aiapp.run/embed/?handshake=${'ab12cd34'.repeat(4)}`);
+    evaluateScript(stub, { protocol: 'vivari-embed/1', allowedParentOrigins: [PARENT_ORIGIN] });
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    const port = createStubPort();
+    stub.dispatch({ origin: PARENT_ORIGIN, data: {}, ports: [port] });
+    port.deliver({ type: 'ready', protocol: 'vivari-embed/1', nonce: NONCE });
+    await stub.__vivariEmbedBridge?.connected;
+    stub.dispatch({ data: { type: 'read-console', requestId: 'rc-1' } });
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    const envelope = port.messages.at(-1) as { ok?: boolean; error?: string; requestId?: string } | undefined;
+    assert.ok(envelope !== undefined);
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error, 'operation_failed');
+    assert.equal(envelope.requestId, 'rc-1');
+  });
+
+  it('bails closed without fetching config when the URL nonce is missing or malformed', async () => {
+    for (const href of ['https://vivari.aiapp.run/embed/', `https://vivari.aiapp.run/embed/?handshake=${'ZZ'.repeat(16)}`]) {
+      const stub = createStubSelf(href);
+      evaluateScript(stub, { protocol: 'vivari-embed/1', allowedParentOrigins: [PARENT_ORIGIN] });
+      assert.equal(stub.__vivariEmbedBridge?.nonce, null);
+      assert.deepEqual(stub.fetchCalls, []);
+      await assert.rejects(stub.__vivariEmbedBridge?.connected);
     }
   });
 });

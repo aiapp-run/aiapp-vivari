@@ -81,6 +81,48 @@ describe('local HTTP parity over real TCP', () => {
     }
   });
 
+  it('serves /embed/bridge.js over TCP with the embedded isolation set and no-store', async () => {
+    const res = await fetch(`${fixedServer.origin}/embed/bridge.js`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(res.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
+    assert.equal(res.headers.get('cross-origin-embedder-policy'), 'require-corp');
+    assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.equal(res.headers.get('content-security-policy'), 'frame-ancestors https://domon.ai https://domon.aiapp.run');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const body = await res.text();
+    assert.ok(body.includes("'vivari-embed/1'"));
+    assert.equal(/node:/i.test(body), false);
+    const head = await fetch(`${fixedServer.origin}/embed/bridge.js`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    assert.equal(head.headers.get('cache-control'), 'no-store');
+    const post = await fetch(`${fixedServer.origin}/embed/bridge.js`, { method: 'POST' });
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('allow'), 'GET, HEAD');
+  });
+
+  it('serves /embed/runtime-config.json over TCP with the configured allowlist', async () => {
+    const res = await fetch(`${fixedServer.origin}/embed/runtime-config.json`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/json; charset=utf-8');
+    assert.equal(res.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
+    assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await res.json(), {
+      protocol: 'vivari-embed/1',
+      allowedParentOrigins: ['https://domon.ai', 'https://domon.aiapp.run'],
+    });
+    const bare = await fetch(`${bareServer.origin}/embed/runtime-config.json`);
+    assert.equal(bare.status, 200);
+    assert.deepEqual(await bare.json(), { protocol: 'vivari-embed/1', allowedParentOrigins: [] });
+    const post = await fetch(`${fixedServer.origin}/embed/runtime-config.json`, { method: 'POST' });
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('allow'), 'GET, HEAD');
+  });
+
   it('serves /embed/ with the embedded isolation set and the validated allowlist', async () => {
     const res = await fetch(`${fixedServer.origin}/embed/`);
     assert.equal(res.status, 200);
@@ -139,7 +181,7 @@ describe('local HTTP parity over real TCP', () => {
   it('is parity-locked with the worker handler on status and every header', async () => {
     const env: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: ALLOWLIST };
     const transportHeaders = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'date']);
-    for (const pathname of ['/', '/studio/deep', '/embed', '/embed/panel', '/sw.js', '/health', '/nope']) {
+    for (const pathname of ['/', '/studio/deep', '/embed', '/embed/panel', '/embed/bridge.js', '/embed/runtime-config.json', '/sw.js', '/health', '/nope']) {
       const overTcp = await fetch(`${fixedServer.origin}${pathname}`);
       const direct = handleVivariSiteRequest(new Request(`${fixedServer.origin}${pathname}`), env);
       assert.equal(overTcp.status, direct.status, pathname);
