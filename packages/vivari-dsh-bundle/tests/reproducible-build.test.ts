@@ -11,7 +11,16 @@ const PKG_DIR = resolve(HERE, '..');
 const REPO_ROOT = resolve(PKG_DIR, '..', '..');
 const TSC_BIN = join(REPO_ROOT, 'node_modules', '.bin', 'tsc');
 const BUILD_TSCONFIG = join(PKG_DIR, 'tsconfig.build.json');
-const PKG = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8')) as {
+
+function parsePackageJsonOrThrow(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`package.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+const PKG = parsePackageJsonOrThrow(readFileSync(join(PKG_DIR, 'package.json'), 'utf8')) as {
   readonly main?: string;
   readonly types?: string;
   readonly exports?: Record<string, unknown>;
