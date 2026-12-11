@@ -57,6 +57,7 @@ interface ShellCopy {
   readonly studioTerminalBody: string;
   readonly studioPreviewTitle: string;
   readonly studioPreviewBody: string;
+  readonly studioPreviewNotReady: string;
   readonly studioWorkerNote: string;
   readonly studioEmbedLink: string;
   readonly studioNoScript: string;
@@ -76,6 +77,7 @@ const SHELL_COPY: Readonly<Record<VivariShellLocale, Readonly<ShellCopy>>> = Obj
     studioTerminalBody: 'Bounded commands run inside the browser-local Vivari kernel.',
     studioPreviewTitle: 'Live Preview',
     studioPreviewBody: 'Your project serves at the root of this origin through the clientId-routed preview worker.',
+    studioPreviewNotReady: 'Preview is not ready because a runtime binding is unavailable.',
     studioWorkerNote: 'Preview runtime service worker metadata:',
     studioEmbedLink: 'Embedded agent surface: /embed/',
     studioNoScript: 'Vivari Studio needs JavaScript once the application mounts; this shell stays readable without it.',
@@ -94,6 +96,7 @@ const SHELL_COPY: Readonly<Record<VivariShellLocale, Readonly<ShellCopy>>> = Obj
     studioTerminalBody: '有界命令在浏览器本地的 Vivari 内核中执行。',
     studioPreviewTitle: '实时预览',
     studioPreviewBody: '你的项目通过按 clientId 路由的预览 Worker 在本源根路径上服务。',
+    studioPreviewNotReady: '预览尚未就绪：运行时绑定不可用。',
     studioWorkerNote: '预览运行时 Service Worker 元数据：',
     studioEmbedLink: '嵌入代理界面：/embed/',
     studioNoScript: '应用挂载后 Vivari Studio 需要启用 JavaScript；本外壳在无 JS 时仍可阅读。',
@@ -123,7 +126,7 @@ export function buildStudioShell(locale: VivariShellLocale): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vivari Studio</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}h1{font-size:1.6rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}noscript p{color:#d6a24a}</style>
+<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}h1{font-size:1.6rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}noscript p{color:#d6a24a}[data-vivari-preview-frame] iframe{display:block;width:100%;min-height:36rem;border:0;background:#fff}</style>
 </head>
 <body>
 <main>
@@ -140,11 +143,14 @@ export function buildStudioShell(locale: VivariShellLocale): string {
 <section>
 <h2>${text(copy.studioPreviewTitle)}</h2>
 <p>${text(copy.studioPreviewBody)}</p>
+<p data-vivari-preview-status role="status">${text(copy.studioPreviewNotReady)}</p>
+<div data-vivari-preview-frame></div>
 </section>
 <p>${text(copy.studioWorkerNote)} <a href="/sw.js" rel="noopener">/sw.js</a></p>
 <p><a href="/embed/" rel="noopener">${text(copy.studioEmbedLink)}</a></p>
 <noscript><p>${text(copy.studioNoScript)}</p></noscript>
 </main>
+<script type="module" src="/preview-launcher.js"></script>
 </body>
 </html>
 `;

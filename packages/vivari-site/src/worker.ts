@@ -1,6 +1,7 @@
 import { EMBED_ALLOWED_ORIGINS_VAR, VIVARI_HEADER_POLICY, methodNotAllowedHeaders, parseEmbedAllowedOrigins } from './headers.ts';
 import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_PATH } from './embed-bridge-script.ts';
 import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
+import { buildPreviewLauncherScript, PREVIEW_LAUNCHER_SCRIPT_PATH } from './preview-launcher-script.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
 import { buildEmbedShell, buildStudioShell, resolveShellLocale } from './shells.ts';
 
@@ -28,6 +29,13 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   }
   if (pathname === '/sw.js') {
     return withHeaders(bodyFor(buildPreviewServiceWorkerScript()), 200, VIVARI_HEADER_POLICY.serviceWorker);
+  }
+  if (pathname === PREVIEW_LAUNCHER_SCRIPT_PATH) {
+    return withHeaders(bodyFor(buildPreviewLauncherScript()), 200, {
+      ...VIVARI_HEADER_POLICY.baseline,
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+    });
   }
   const locale = resolveShellLocale(url.searchParams.get('lang'), request.headers.get('accept-language'));
   if (pathname === '/' || pathname === '/studio' || pathname.startsWith('/studio/')) {

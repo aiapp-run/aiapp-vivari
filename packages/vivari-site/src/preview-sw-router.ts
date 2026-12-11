@@ -89,6 +89,34 @@ export function isValidKernelToken(value: unknown): value is string {
   );
 }
 
+export function buildPreviewBootstrapUrl(
+  servingOrigin: string,
+  binding: { readonly port: number; readonly kernelToken: string },
+): string | null {
+  if (!isValidPort(binding.port) || !isValidKernelToken(binding.kernelToken)) return null;
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(servingOrigin);
+  } catch {
+    return null;
+  }
+  const localHttpOrigin =
+    parsedOrigin.protocol === 'http:' &&
+    (parsedOrigin.hostname === '127.0.0.1' || parsedOrigin.hostname === 'localhost');
+  if (
+    parsedOrigin.origin !== servingOrigin ||
+    parsedOrigin.username !== '' ||
+    parsedOrigin.password !== '' ||
+    (parsedOrigin.protocol !== 'https:' && !localHttpOrigin)
+  ) {
+    return null;
+  }
+  const bootstrap = new URL('/', parsedOrigin);
+  bootstrap.searchParams.set('__vv_port', String(binding.port));
+  bootstrap.searchParams.set('__vv_kernel', binding.kernelToken);
+  return bootstrap.href;
+}
+
 export function isValidClientId(value: unknown): value is string {
   return (
     typeof value === 'string' &&
@@ -322,6 +350,7 @@ const PREVIEW_SW_LIBRARY_FUNCTIONS: readonly UnknownFunction[] = [
   hasExactKeys,
   isValidPort,
   isValidKernelToken,
+  buildPreviewBootstrapUrl,
   isValidClientId,
   isPreviewFrameBinding,
   isStoredPreviewFrameBinding,

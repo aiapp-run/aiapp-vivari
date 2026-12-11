@@ -694,6 +694,8 @@ describe('static zero-node: import graph and pstack hygiene over packages/vivari
     'headers.ts',
     'preview-sw-router.ts',
     'preview-sw-script.ts',
+    'preview-launcher.ts',
+    'preview-launcher-script.ts',
     'embed-bridge.ts',
     'embed-bridge-script.ts',
     'shells.ts',
