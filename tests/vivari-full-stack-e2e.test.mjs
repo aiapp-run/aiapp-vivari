@@ -2,8 +2,12 @@ import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import test from 'node:test'
 import { startVivariSiteServer } from '../packages/vivari-site/src/server.ts'
+import { readTestPortBand } from './vivari-test-port-band.mjs'
 
 const EMBED_PARENT = 'https://domon.ai'
+const TEST_PORTS = readTestPortBand(2)
+const FIRST_TEST_PORT = TEST_PORTS.start
+const SECOND_TEST_PORT = FIRST_TEST_PORT + 1
 const FRAME_A_PORT = 5173
 const FRAME_A_TOKEN = 'tok-A-5173'
 const FRAME_B_PORT = 3000
@@ -135,7 +139,7 @@ async function readBody(response) {
 }
 
 test('vivari full-stack e2e: the real local server serves every face with its exact isolation headers', async () => {
-  const server = await startVivariSiteServer({ port: 0, embedAllowedOrigins: EMBED_PARENT })
+  const server = await startVivariSiteServer({ port: FIRST_TEST_PORT, embedAllowedOrigins: EMBED_PARENT })
   try {
     const origin = server.origin
     const health = await fetch(`${origin}/health`)
@@ -199,7 +203,7 @@ test('vivari full-stack e2e: the real local server serves every face with its ex
 })
 
 test('vivari full-stack e2e: the HTTP-served /sw.js bypasses reserved faces, routes two concurrent preview frames strictly by clientId, and strips the bootstrap query without any redirect', async () => {
-  const server = await startVivariSiteServer({ port: 0, embedAllowedOrigins: EMBED_PARENT })
+  const server = await startVivariSiteServer({ port: SECOND_TEST_PORT, embedAllowedOrigins: EMBED_PARENT })
   try {
     const origin = server.origin
     const swResponse = await fetch(`${origin}/sw.js`)

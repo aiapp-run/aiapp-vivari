@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -15,10 +15,14 @@ const CORE_DIST_ENTRIES = [
 ]
 
 export function resolveAiappCoreDir(explicit = process.env.AIAPP_CORE_DIR) {
-  if (typeof explicit === 'string' && explicit.trim() !== '') {
-    return resolve(explicit.trim())
+  if (typeof explicit !== 'string' || explicit.trim() === '') {
+    throw new Error('AIAPP_CORE_DIR is required; set it to an absolute aiapp-core checkout')
   }
-  return resolve(REPO_ROOT, '..', 'aiapp-core')
+  const coreDir = explicit.trim()
+  if (!isAbsolute(coreDir)) {
+    throw new Error(`AIAPP_CORE_DIR must be an absolute path, got ${JSON.stringify(coreDir)}`)
+  }
+  return resolve(coreDir)
 }
 
 export function aiappCoreDistStatus(coreDir = resolveAiappCoreDir()) {
@@ -53,6 +57,14 @@ function isLoopbackOrigin(origin) {
   return LOOPBACK_ORIGIN_RE.test(origin)
 }
 
+function parseJson(text, path) {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    throw new Error(`invalid JSON at ${path}: ${String(error)}`)
+  }
+}
+
 function readShellArtifactBytes(workDir, lock) {
   const indexHtml = lock.artifacts.find((artifact) => artifact.role === 'index-html')
   if (indexHtml === undefined) {
@@ -79,7 +91,8 @@ export async function packVivariCandidate(options = {}) {
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(stagedDir, { recursive: true })
 
-  const sourceAppJson = JSON.parse(readFileSync(join(repoRoot, 'app/app.json'), 'utf8'))
+  const sourceAppJsonPath = join(repoRoot, 'app/app.json')
+  const sourceAppJson = parseJson(readFileSync(sourceAppJsonPath, 'utf8'), sourceAppJsonPath)
   const stagedAppJson = { ...sourceAppJson, domains: [origin] }
   const stagedAppJsonPath = join(stagedDir, 'app.json')
   writeFileSync(stagedAppJsonPath, `${JSON.stringify(stagedAppJson, null, 2)}\n`, 'utf8')
@@ -93,7 +106,8 @@ export async function packVivariCandidate(options = {}) {
   })
 
   const lockBytes = readFileSync(join(outDir, 'lock.json'))
-  const lock = JSON.parse(lockBytes)
+  const lockPath = join(outDir, 'lock.json')
+  const lock = parseJson(lockBytes.toString('utf8'), lockPath)
   const shell = readShellArtifactBytes(outDir, lock)
   const verdict = auditLayer1StaticFirstScreen({
     html: Buffer.from(shell.bytes).toString('utf8'),

@@ -294,5 +294,11 @@ export function verifyVivariRuntimePin(options = {}) {
 }
 
 export function loadVivariRuntimePinDocument(pinPath = join(REPO_ROOT, 'scripts/vivari-runtime-pin.json')) {
-  return JSON.parse(readFileSync(pinPath, 'utf8'))
+  let raw
+  try {
+    raw = JSON.parse(readFileSync(pinPath, 'utf8'))
+  } catch (error) {
+    throw new Error(`runtime pin document is not valid JSON at ${pinPath}: ${String(error)}`)
+  }
+  return raw
 }

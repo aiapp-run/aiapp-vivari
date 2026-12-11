@@ -4,19 +4,27 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { readTestPortBand } from './vivari-test-port-band.mjs'
 import {
   aiappCoreDistStatus,
   createArtifactFaceFromWorkDir,
   createCatalogFaceFromLock,
   importAiappCore,
   packVivariCandidate,
+  resolveAiappCoreDir,
 } from '../scripts/pack-vivari-candidate.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const HOSTED_ORIGIN = 'https://vivari.aiapp.run'
-const BAND_LOCAL_ORIGIN = 'http://127.0.0.1:19640'
-const DEFAULT_LOCAL_ORIGIN = 'http://127.0.0.1:19690'
-const CORE_STATUS = aiappCoreDistStatus()
+const CORE_DIR = resolveAiappCoreDir()
+const CORE_STATUS = aiappCoreDistStatus(CORE_DIR)
+const LOCAL_ORIGIN = `http://127.0.0.1:${String(readTestPortBand(1).start)}`
+
+if (!CORE_STATUS.ready) {
+  throw new Error(
+    `aiapp-core dist unavailable at ${CORE_STATUS.coreDir}: missing ${CORE_STATUS.missing.join(', ')} (set AIAPP_CORE_DIR to an absolute checkout and build dist)`,
+  )
+}
 
 function makeTempDir(label) {
   return mkdtempSync(join(tmpdir(), `vivari-assembly-${label}-`))
@@ -26,18 +34,15 @@ function releaseArtifactFaceBytes(packed, digest) {
   return readFileSync(join(packed.outDir, 'artifacts', digest.slice('sha256:'.length)))
 }
 
-test('vivari core assembly: buildApp builds the candidate for the band-local loopback origin and the hosted origin', async (t) => {
-  if (!CORE_STATUS.ready) {
-    return t.skip(`aiapp-core dist unavailable at ${CORE_STATUS.coreDir}: missing ${CORE_STATUS.missing.join(', ')}`)
-  }
-  const localPacked = await packVivariCandidate({ origin: BAND_LOCAL_ORIGIN, outDir: makeTempDir('local') })
+test('vivari core assembly: buildApp builds the candidate for the configured loopback origin and the hosted origin', async () => {
+  const localPacked = await packVivariCandidate({ origin: LOCAL_ORIGIN, outDir: makeTempDir('local') })
   assert.match(localPacked.releaseId, /^sha256:[0-9a-f]{64}$/)
   assert.equal(localPacked.hostedOriginAllowlist, undefined)
-  assert.deepEqual(localPacked.lock.app.domains, [BAND_LOCAL_ORIGIN])
+  assert.deepEqual(localPacked.lock.app.domains, [LOCAL_ORIGIN])
   assert.equal(localPacked.lock.app.id, 'vivari')
   assert.equal(localPacked.shellAudit.kind, 'pass')
   const stagedLocal = JSON.parse(readFileSync(localPacked.stagedAppJsonPath, 'utf8'))
-  assert.deepEqual(stagedLocal.domains, [BAND_LOCAL_ORIGIN])
+  assert.deepEqual(stagedLocal.domains, [LOCAL_ORIGIN])
   assert.deepEqual(
     stagedLocal.plugins,
     [{ id: 'vivari-shell', version: '0.1.0', exports: ['shell'] }],
@@ -51,20 +56,14 @@ test('vivari core assembly: buildApp builds the candidate for the band-local loo
   assert.notEqual(localPacked.releaseId, hostedPacked.releaseId, 'different domains must derive a different releaseId')
 })
 
-test('vivari core assembly: building twice in two separate temp directories yields byte-identical lock.json and identical releaseId', async (t) => {
-  if (!CORE_STATUS.ready) {
-    return t.skip(`aiapp-core dist unavailable at ${CORE_STATUS.coreDir}: missing ${CORE_STATUS.missing.join(', ')}`)
-  }
-  const first = await packVivariCandidate({ origin: DEFAULT_LOCAL_ORIGIN, outDir: makeTempDir('det-a') })
-  const second = await packVivariCandidate({ origin: DEFAULT_LOCAL_ORIGIN, outDir: makeTempDir('det-b') })
+test('vivari core assembly: building twice in two separate temp directories yields byte-identical lock.json and identical releaseId', async () => {
+  const first = await packVivariCandidate({ origin: LOCAL_ORIGIN, outDir: makeTempDir('det-a') })
+  const second = await packVivariCandidate({ origin: LOCAL_ORIGIN, outDir: makeTempDir('det-b') })
   assert.equal(first.releaseId, second.releaseId)
   assert.equal(Buffer.compare(first.lockBytes, second.lockBytes), 0, 'lock.json bytes must be identical across builds')
 })
 
-test('vivari core assembly: handleHostedRequest serves the hosted candidate at https://vivari.aiapp.run/ with canonical Link, x-aiapp-release, and script-free layer-1 html', async (t) => {
-  if (!CORE_STATUS.ready) {
-    return t.skip(`aiapp-core dist unavailable at ${CORE_STATUS.coreDir}: missing ${CORE_STATUS.missing.join(', ')}`)
-  }
+test('vivari core assembly: handleHostedRequest serves the hosted candidate at https://vivari.aiapp.run/ with canonical Link, x-aiapp-release, and script-free layer-1 html', async () => {
   const { handleHostedRequest } = await importAiappCore()
   const packed = await packVivariCandidate({ origin: HOSTED_ORIGIN, outDir: makeTempDir('serve') })
   const catalog = createCatalogFaceFromLock(packed.lock, packed.releaseId)
@@ -113,10 +112,7 @@ test('vivari core assembly: handleHostedRequest serves the hosted candidate at h
   assert.equal(postDenied.status, 405)
 })
 
-test('vivari core assembly: validatePluginDirDualNamespaces admits packages/vivari-dsh-bundle cleanly', async (t) => {
-  if (!CORE_STATUS.ready) {
-    return t.skip(`aiapp-core dist unavailable at ${CORE_STATUS.coreDir}: missing ${CORE_STATUS.missing.join(', ')}`)
-  }
+test('vivari core assembly: validatePluginDirDualNamespaces admits packages/vivari-dsh-bundle cleanly', async () => {
   const { validatePluginDirDualNamespaces } = await importAiappCore()
   const validated = await validatePluginDirDualNamespaces(
     { 'vivari-dsh-bundle': join(REPO_ROOT, 'packages/vivari-dsh-bundle') },

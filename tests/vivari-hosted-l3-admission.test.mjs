@@ -12,22 +12,29 @@ import {
   resolveAiappCoreDir,
   stageVivariCandidateDirectory,
 } from '../scripts/pack-vivari-candidate.mjs'
+import { readTestPortBand } from './vivari-test-port-band.mjs'
 
 const HOSTED_ORIGIN = 'https://vivari.aiapp.run'
 const APP_ID = 'vivari'
 const ENVIRONMENT = 'local'
-const PORT_BAND_MIN = 19_640
-const PORT_BAND_MAX = 19_654
 const COMPATIBILITY_DATE = '2026-07-12'
 const FIXED_NOW = '2026-12-10T00:00:01.000Z'
 const PUBLISHER = 'vivari-hosted-l3-admission-test'
 
 const CORE_DIR = resolveAiappCoreDir()
 const DIST_STATUS = aiappCoreDistStatus(CORE_DIR)
-const TOOLING_READY =
-  existsSync(join(CORE_DIR, 'node_modules/miniflare/package.json')) &&
-  existsSync(join(CORE_DIR, 'node_modules/esbuild/package.json'))
-const READY = DIST_STATUS.ready && TOOLING_READY
+const TEST_PORT_BAND = readTestPortBand(1)
+const MISSING_TOOLING = ['node_modules/miniflare/package.json', 'node_modules/esbuild/package.json']
+  .filter((entry) => !existsSync(join(CORE_DIR, entry)))
+
+if (!DIST_STATUS.ready) {
+  throw new Error(
+    `aiapp-core dist unavailable at ${DIST_STATUS.coreDir}: missing ${DIST_STATUS.missing.join(', ')} (set AIAPP_CORE_DIR to an absolute checkout and build dist)`,
+  )
+}
+if (MISSING_TOOLING.length > 0) {
+  throw new Error(`aiapp-core L3 tooling unavailable at ${CORE_DIR}: missing ${MISSING_TOOLING.join(', ')}`)
+}
 let miniflarePort = -1
 
 function isRecord(value) {
@@ -153,10 +160,12 @@ function isPortFree(port) {
 }
 
 async function pickPortInBand() {
-  for (let port = PORT_BAND_MIN; port <= PORT_BAND_MAX; port += 1) {
+  for (let port = TEST_PORT_BAND.start; port <= TEST_PORT_BAND.end; port += 1) {
     if (await isPortFree(port)) return port
   }
-  throw new Error(`no free port inside ${String(PORT_BAND_MIN)}-${String(PORT_BAND_MAX)}`)
+  throw new Error(
+    `no free port inside AIAPP_TEST_PORT_BAND ${String(TEST_PORT_BAND.start)}-${String(TEST_PORT_BAND.end)}`,
+  )
 }
 
 async function bundleHostedWorker(outDir, coreDir) {
@@ -216,13 +225,7 @@ async function importCoreRuntimeModule(relPath) {
   return await import(pathToFileURL(join(CORE_DIR, relPath)).href)
 }
 
-test('vivari hosted L3 admission: live miniflare D1+R2 admission, hosted-worker serving, replay idempotency, and monotonic revocation for https://vivari.aiapp.run', async (t) => {
-  if (!READY) {
-    const reason = DIST_STATUS.ready
-      ? `miniflare/esbuild tooling unavailable in ${CORE_DIR}`
-      : `aiapp-core dist unavailable at ${DIST_STATUS.coreDir}: missing ${DIST_STATUS.missing.join(', ')}`
-    return t.skip(reason)
-  }
+test('vivari hosted L3 admission: live miniflare D1+R2 admission, hosted-worker serving, replay idempotency, and monotonic revocation for https://vivari.aiapp.run', async () => {
   const root = mkdtempSync(join(tmpdir(), 'vivari-hosted-l3-'))
   let miniflare
   try {

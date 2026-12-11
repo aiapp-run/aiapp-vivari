@@ -4,21 +4,25 @@ import { connect, type Socket } from 'node:net';
 import { EMBED_ALLOWED_ORIGINS_VAR } from '../src/headers.ts';
 import { serveVivariRequest, startVivariSiteServer, type VivariSiteServer } from '../src/server.ts';
 import { handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
+import { parseTestPortBand, readTestPortBand } from './test-port-band.ts';
 
-const FIXED_PORT = 19690;
+const TEST_PORT_BAND = readTestPortBand(3);
+const FIXED_PORT = TEST_PORT_BAND.start;
+const SECOND_PORT = FIXED_PORT + 1;
+const THIRD_PORT = FIXED_PORT + 2;
 const ALLOWLIST = 'https://domon.ai, https://domon.aiapp.run';
 
 let fixedServer: VivariSiteServer;
-let bareServer: VivariSiteServer;
+let secondServer: VivariSiteServer;
 
 before(async () => {
   fixedServer = await startVivariSiteServer({ port: FIXED_PORT, embedAllowedOrigins: ALLOWLIST });
-  bareServer = await startVivariSiteServer({ port: 0 });
+  secondServer = await startVivariSiteServer({ port: SECOND_PORT });
 });
 
 after(async () => {
   await fixedServer.close();
-  await bareServer.close();
+  await secondServer.close();
 });
 
 function readRawResponse(socket: Socket): Promise<string> {
@@ -49,16 +53,32 @@ describe('startVivariSiteServer binding', () => {
     assert.equal(fixedServer.origin, `http://127.0.0.1:${FIXED_PORT}`);
   });
 
-  it('supports the ephemeral port 0 with a concrete reported origin', () => {
-    assert.ok(bareServer.port >= 1 && bareServer.port <= 65535);
-    assert.notEqual(bareServer.port, 0);
-    assert.equal(bareServer.origin, `http://127.0.0.1:${bareServer.port}`);
+  it('binds the second explicit seat port with a concrete reported origin', () => {
+    assert.equal(secondServer.port, SECOND_PORT);
+    assert.equal(secondServer.origin, `http://127.0.0.1:${SECOND_PORT}`);
+  });
+
+  it('supports the ephemeral port 0 with a concrete reported origin', async () => {
+    const ephemeral = await startVivariSiteServer({ port: 0 });
+    try {
+      assert.ok(ephemeral.port >= 1 && ephemeral.port <= 65535);
+      assert.equal(ephemeral.origin, `http://127.0.0.1:${ephemeral.port}`);
+    } finally {
+      await ephemeral.close();
+    }
   });
 
   it('rejects ports outside 0..65535 before binding anything', async () => {
     for (const port of [-1, 65536, 1.5, NaN]) {
       await assert.rejects(startVivariSiteServer({ port }), Error);
     }
+  });
+
+  it('requires an explicit valid test port band with enough consecutive ports', () => {
+    assert.deepEqual(parseTestPortBand('19950-19959', 3), { start: 19950, end: 19959 });
+    assert.throws(() => parseTestPortBand(undefined, 1), /AIAPP_TEST_PORT_BAND is required/);
+    assert.throws(() => parseTestPortBand('65534-65536', 1), /ports 1-65535/);
+    assert.throws(() => parseTestPortBand('19950-19951', 3), /3 consecutive ports required/);
   });
 });
 
@@ -138,7 +158,7 @@ describe('local HTTP parity over real TCP', () => {
       protocol: 'vivari-embed/1',
       allowedParentOrigins: ['https://domon.ai', 'https://domon.aiapp.run'],
     });
-    const bare = await fetch(`${bareServer.origin}/embed/runtime-config.json`);
+    const bare = await fetch(`${secondServer.origin}/embed/runtime-config.json`);
     assert.equal(bare.status, 200);
     assert.deepEqual(await bare.json(), { protocol: 'vivari-embed/1', allowedParentOrigins: [] });
     const post = await fetch(`${fixedServer.origin}/embed/runtime-config.json`, { method: 'POST' });
@@ -158,7 +178,7 @@ describe('local HTTP parity over real TCP', () => {
   });
 
   it('fails the embed allowlist closed to frame-ancestors none when unset', async () => {
-    const res = await fetch(`${bareServer.origin}/embed/`);
+    const res = await fetch(`${secondServer.origin}/embed/`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'");
     assert.equal(res.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
@@ -255,8 +275,9 @@ describe('fail-closed connection hygiene', () => {
   });
 
   it('closes cleanly and idempotently, leaving zero lingering sockets', async () => {
-    const server = await startVivariSiteServer({ port: 0 });
+    const server = await startVivariSiteServer({ port: THIRD_PORT });
     const origin = server.origin;
+    assert.equal(server.port, THIRD_PORT);
     const healthy = await fetch(`${origin}/health`);
     assert.equal(healthy.status, 200);
     await server.close();

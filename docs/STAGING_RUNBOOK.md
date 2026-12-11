@@ -124,8 +124,9 @@ For catalog-level rollback (serving a previous release or revoking the origin), 
 All vivari test suites run serially under the repository concurrency lock:
 
 ```bash
-node --test --test-concurrency=1 tests/vivari-runtime-pin.test.mjs tests/vivari-hygiene.test.mjs
-AIAPP_CORE_DIR="$CORE_REPO_ROOT" node --test --test-concurrency=1 tests/vivari-hosted-l3-admission.test.mjs tests/vivari-core-assembly.test.mjs tests/vivari-hygiene.test.mjs
+AIAPP_TEST_PORT_BAND="19950-19959" node --experimental-transform-types --test --test-concurrency=1 packages/vivari-site/tests/*.test.ts packages/vivari-dsh-bundle/tests/*.test.ts
+AIAPP_TEST_PORT_BAND="19950-19959" node --test --test-concurrency=1 tests/vivari-test-port-band.test.mjs tests/vivari-hygiene.test.mjs tests/vivari-runtime-pin.test.mjs tests/vivari-full-stack-e2e.test.mjs
+AIAPP_CORE_DIR="$CORE_REPO_ROOT" AIAPP_TEST_PORT_BAND="19950-19959" node --test --test-concurrency=1 tests/vivari-hosted-l3-admission.test.mjs tests/vivari-core-assembly.test.mjs
 ```
 
-The core-assembly and L3 suites skip cleanly when `$AIAPP_CORE_DIR` is unset and no `../aiapp-core` sibling exists, so standalone checkouts stay green.
+Replace `19950-19959` with the assigned `AIAPP_TEST_PORT_BAND`. The core-assembly and L3 suites are optional named checks that require `AIAPP_CORE_DIR` to name an absolute aiapp-core checkout with built `dist/`; L3 also requires that checkout's Miniflare and esbuild dependencies. Missing paths or dependencies fail with an explicit message. These suites do not search for a sibling checkout.
