@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 import {
   isSafeRelativePath,
@@ -15,7 +16,13 @@ import {
   parseVivariOrigin,
 } from '../src/boundary.ts';
 import { buildEmbedUrl, createEmbedRuntimeBridge, verifyEmbedHandshake } from '../src/client.ts';
-import { resolveVivariOrigin, apply as applyHost, createHandshakeNonce } from '../src/host.ts';
+import {
+  resolveVivariOrigin,
+  apply as applyHost,
+  createHandshakeNonce,
+  createVivariIframeConnection,
+  VivariEmbedConnectionError,
+} from '../src/host.ts';
 import { buildVivariPanelEmbedUrl, buildVivariPanelViewModel, registerVivariPanelSlots } from '../src/panel.ts';
 import {
   redactVivariToolError,
@@ -33,6 +40,12 @@ import {
   VIVARI_EMBED_PROTOCOL_VERSION,
   type VivariMessagePortLike,
 } from '../src/protocol.ts';
+import {
+  startVivariEmbedBridge,
+  type VivariEmbedParentMessageEvent,
+  type VivariEmbedRuntimeAdapter,
+  type VivariEmbedWindowLike,
+} from '../../vivari-site/src/embed-bridge.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG_DIR = resolve(HERE, '..');
@@ -717,6 +730,369 @@ test('host apply registers nothing until an origin and a bridge both exist', () 
   assert.deepEqual(wired.registered.map((entry) => entry.name), TOOL_NAMES);
   dispose();
   assert.deepEqual(wired.disposed, [true, true, true, true]);
+});
+
+const CONNECTOR_PARENT_ORIGIN = 'https://host.example';
+
+class ConnectorEmbedWindow implements VivariEmbedWindowLike {
+  private readonly listeners = new Set<(event: VivariEmbedParentMessageEvent) => void>();
+
+  addEventListener(_type: 'message', listener: (event: VivariEmbedParentMessageEvent) => void): void {
+    this.listeners.add(listener);
+  }
+
+  removeEventListener(_type: 'message', listener: (event: VivariEmbedParentMessageEvent) => void): void {
+    this.listeners.delete(listener);
+  }
+
+  dispatch(event: VivariEmbedParentMessageEvent): void {
+    for (const listener of [...this.listeners]) listener(event);
+  }
+}
+
+interface ConnectorPostRecord {
+  readonly targetOrigin: string;
+  readonly ports: readonly MessagePort[];
+}
+
+class ConnectorContentWindow {
+  readonly posts: ConnectorPostRecord[] = [];
+  private readonly embedWindow: ConnectorEmbedWindow;
+  private readonly currentOrigin: string;
+
+  constructor(
+    embedWindow: ConnectorEmbedWindow,
+    currentOrigin: string,
+  ) {
+    this.embedWindow = embedWindow;
+    this.currentOrigin = currentOrigin;
+  }
+
+  postMessage(data: unknown, targetOrigin: string, transfer: Transferable[]): void {
+    const ports = transfer.filter((port): port is MessagePort => port instanceof MessagePort);
+    this.posts.push({ targetOrigin, ports });
+    if (targetOrigin !== '*' && targetOrigin !== this.currentOrigin) return;
+    this.embedWindow.dispatch({ origin: CONNECTOR_PARENT_ORIGIN, data, ports });
+  }
+}
+
+class ConnectorIframe {
+  src = '';
+  readonly contentWindow: ConnectorContentWindow;
+  readonly loadListeners = new Set<() => void>();
+
+  constructor(embedWindow: ConnectorEmbedWindow, currentOrigin: string) {
+    this.contentWindow = new ConnectorContentWindow(embedWindow, currentOrigin);
+  }
+
+  addEventListener(_type: 'load', listener: () => void): void {
+    this.loadListeners.add(listener);
+  }
+
+  removeEventListener(_type: 'load', listener: () => void): void {
+    this.loadListeners.delete(listener);
+  }
+
+  dispatchLoad(): void {
+    for (const listener of [...this.loadListeners]) listener();
+  }
+}
+
+class ConnectorContainer {
+  readonly events: string[] = [];
+  iframe: ConnectorIframe | null = null;
+  private readonly embedWindow: ConnectorEmbedWindow;
+  private readonly currentOrigin: string;
+
+  constructor(
+    embedWindow: ConnectorEmbedWindow,
+    currentOrigin: string,
+  ) {
+    this.embedWindow = embedWindow;
+    this.currentOrigin = currentOrigin;
+  }
+
+  createIframe(): ConnectorIframe {
+    this.events.push('create');
+    this.iframe = new ConnectorIframe(this.embedWindow, this.currentOrigin);
+    return this.iframe;
+  }
+
+  appendIframe(iframe: ConnectorIframe): void {
+    this.events.push('append');
+    this.iframe = iframe;
+  }
+
+  removeIframe(iframe: ConnectorIframe): void {
+    this.events.push('remove');
+    if (this.iframe === iframe) this.iframe = null;
+  }
+}
+
+function createConnectorAdapter(options: { readonly hangCommand?: boolean } = {}): VivariEmbedRuntimeAdapter & { readonly files: Map<string, string> } {
+  const files = new Map<string, string>();
+  return {
+    files,
+    async syncFiles(entries, deletePaths) {
+      const changed: string[] = [];
+      for (const entry of entries) {
+        files.set(entry.path, entry.content);
+        changed.push(entry.path);
+      }
+      for (const path of deletePaths) {
+        files.delete(path);
+        changed.push(path);
+      }
+      return changed;
+    },
+    async runCommand(command, args) {
+      if (options.hangCommand === true) return new Promise(() => {});
+      return { stdout: [command, ...args].join(' '), stderr: '', exitCode: 0, truncated: false, durationMs: 1 };
+    },
+    async cancelCommand() {},
+    async previewStatus() {
+      return { state: 'ready', url: null, message: null };
+    },
+    async readConsole() {
+      return [];
+    },
+  };
+}
+
+test('native iframe connector authenticates origin, transfers exactly, and completes request/result traffic', async () => {
+  const embedWindow = new ConnectorEmbedWindow();
+  const iframe = new ConnectorIframe(embedWindow, 'https://vivari.example');
+  const result = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'iframe', iframe },
+    handshakeTimeoutMs: 500,
+  });
+  if (!result.ok) throw new Error(result.reason);
+  const connection = result.connection;
+  let embedded: ReturnType<typeof startVivariEmbedBridge> | null = null;
+  let untrusted: MessageChannel | null = null;
+  try {
+    const handshake = new URL(connection.handshakeUrl);
+    assert.equal(handshake.origin, ORIGIN);
+    assert.equal(handshake.pathname, '/embed/');
+    assert.match(connection.nonce, /^[0-9a-f]{32}$/);
+    assert.equal(handshake.searchParams.get('handshake'), connection.nonce);
+
+    const adapter = createConnectorAdapter();
+    embedded = startVivariEmbedBridge({
+      window: embedWindow,
+      adapter,
+      allowedParentOrigins: ['https://host.example'],
+      expectedNonce: connection.nonce,
+      handshakeTimeoutMs: 500,
+    });
+    iframe.dispatchLoad();
+    await connection.ready;
+    assert.equal(iframe.contentWindow.posts.length, 1);
+    assert.equal(iframe.contentWindow.posts[0]?.targetOrigin, ORIGIN);
+    assert.equal(iframe.contentWindow.posts[0]?.ports.length, 1);
+
+    const applied = await connection.bridge.syncFiles(
+      [{ path: 'src/main.ts', content: 'export {};' }],
+      ['old.ts'],
+    );
+    assert.deepEqual(applied, ['src/main.ts', 'old.ts']);
+    assert.equal(adapter.files.get('src/main.ts'), 'export {};');
+    assert.equal(adapter.files.has('old.ts'), false);
+    const command = await connection.bridge.runCommand('echo', ['hello'], 1000);
+    assert.equal(command.stdout, 'echo hello');
+    assert.equal(command.stderr, '');
+    assert.equal(command.exitCode, 0);
+    assert.equal(command.truncated, false);
+    assert.equal(command.durationMs >= 0, true);
+
+    const transferredPort = iframe.contentWindow.posts[0]?.ports[0];
+    if (transferredPort === undefined) throw new Error('transferred port missing');
+    let untrustedHello: unknown;
+    transferredPort.addEventListener('message', (event) => {
+      untrustedHello = event.data;
+    });
+    transferredPort.start();
+    untrusted = new MessageChannel();
+    let untrustedPayload: unknown;
+    untrusted.port1.addEventListener('message', (event) => {
+      untrustedPayload = event.data;
+    });
+    untrusted.port1.start();
+    embedWindow.dispatch({ origin: 'https://attacker.example', data: { nonce: connection.nonce }, ports: [untrusted.port2] });
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(untrustedPayload, undefined);
+    assert.equal(untrustedHello, undefined);
+  } finally {
+    untrusted?.port1.close();
+    untrusted?.port2.close();
+    embedded?.dispose();
+    connection.dispose();
+  }
+});
+
+test('native iframe connector fails closed for missing, invalid, and mismatched origins', () => {
+  const invalidContainer = new ConnectorContainer(new ConnectorEmbedWindow(), ORIGIN);
+  const missing = createVivariIframeConnection({
+    vivariOrigin: undefined,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'container', container: invalidContainer },
+  });
+  assert.deepEqual(missing, { ok: false, reason: 'origin_missing' });
+  assert.deepEqual(invalidContainer.events, []);
+
+  const invalidTarget = new ConnectorIframe(new ConnectorEmbedWindow(), 'https://vivari.example');
+  const invalid = createVivariIframeConnection({
+    vivariOrigin: 'ftp://vivari.example',
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'iframe', iframe: invalidTarget },
+  });
+  assert.deepEqual(invalid, { ok: false, reason: 'origin_invalid' });
+  assert.equal(invalidTarget.src, '');
+  assert.equal(invalidTarget.loadListeners.size, 0);
+
+  const mismatchedTarget = new ConnectorIframe(new ConnectorEmbedWindow(), 'https://vivari.example');
+  mismatchedTarget.src = 'https://elsewhere.example/current';
+  const mismatch = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'iframe', iframe: mismatchedTarget },
+  });
+  assert.deepEqual(mismatch, { ok: false, reason: 'target_origin_mismatch' });
+  assert.equal(mismatchedTarget.src, 'https://elsewhere.example/current');
+  assert.equal(mismatchedTarget.loadListeners.size, 0);
+
+  const wrongParent = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://attacker.example' } },
+    target: { kind: 'iframe', iframe: new ConnectorIframe(new ConnectorEmbedWindow(), ORIGIN) },
+  });
+  assert.deepEqual(wrongParent, { ok: false, reason: 'parent_origin_mismatch' });
+
+  const invalidParent = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'http://not-loopback.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'iframe', iframe: new ConnectorIframe(new ConnectorEmbedWindow(), ORIGIN) },
+  });
+  assert.deepEqual(invalidParent, { ok: false, reason: 'parent_origin_invalid' });
+});
+
+test('native iframe connector creates and releases an iframe through its container adapter', () => {
+  const container = new ConnectorContainer(new ConnectorEmbedWindow(), ORIGIN);
+  const result = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'container', container },
+    handshakeTimeoutMs: 500,
+  });
+  if (!result.ok) throw new Error(result.reason);
+  assert.deepEqual(container.events, ['create', 'append']);
+  assert.equal(container.iframe?.src, result.connection.handshakeUrl);
+  result.connection.dispose();
+  assert.deepEqual(container.events, ['create', 'append', 'remove']);
+  assert.equal(container.iframe, null);
+});
+
+test('native iframe connector reports nonce mismatch and handshake timeout distinctly', async () => {
+  const nonceWindow = new ConnectorEmbedWindow();
+  const nonceIframe = new ConnectorIframe(nonceWindow, ORIGIN);
+  const nonceResult = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'iframe', iframe: nonceIframe },
+    handshakeTimeoutMs: 100,
+  });
+  if (!nonceResult.ok) throw new Error(nonceResult.reason);
+  const wrongNonce = 'b'.repeat(32);
+  const nonceBridge = startVivariEmbedBridge({
+    window: nonceWindow,
+    adapter: createConnectorAdapter(),
+    allowedParentOrigins: ['https://host.example'],
+    expectedNonce: wrongNonce,
+    handshakeTimeoutMs: 100,
+  });
+  nonceIframe.dispatchLoad();
+  await assert.rejects(
+    nonceResult.connection.ready,
+    (error: unknown) => error instanceof VivariEmbedConnectionError && error.code === 'nonce_mismatch',
+  );
+  nonceBridge.dispose();
+  nonceResult.connection.dispose();
+
+  const timeoutWindow = new ConnectorEmbedWindow();
+  const timeoutIframe = new ConnectorIframe(timeoutWindow, 'https://elsewhere.example');
+  const timeoutResult = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'iframe', iframe: timeoutIframe },
+    handshakeTimeoutMs: 20,
+  });
+  if (!timeoutResult.ok) throw new Error(timeoutResult.reason);
+  timeoutIframe.dispatchLoad();
+  await assert.rejects(
+    timeoutResult.connection.ready,
+    (error: unknown) => error instanceof VivariEmbedConnectionError && error.code === 'handshake_timeout',
+  );
+  timeoutResult.connection.dispose();
+});
+
+test('disposing a native iframe connection closes its port and settles pending requests', async () => {
+  const embedWindow = new ConnectorEmbedWindow();
+  const iframe = new ConnectorIframe(embedWindow, ORIGIN);
+  const result = createVivariIframeConnection({
+    vivariOrigin: ORIGIN,
+    allowedParentOrigin: 'https://host.example',
+    parentWindow: { location: { origin: 'https://host.example' } },
+    target: { kind: 'iframe', iframe },
+    handshakeTimeoutMs: 500,
+  });
+  if (!result.ok) throw new Error(result.reason);
+  const adapter = createConnectorAdapter({ hangCommand: true });
+  const embedded = startVivariEmbedBridge({
+    window: embedWindow,
+    adapter,
+    allowedParentOrigins: ['https://host.example'],
+    expectedNonce: result.connection.nonce,
+    handshakeTimeoutMs: 500,
+  });
+  try {
+    iframe.dispatchLoad();
+    await result.connection.ready;
+    const transferredPort = iframe.contentWindow.posts[0]?.ports[0];
+    if (transferredPort === undefined) throw new Error('transferred port missing');
+    let peerClosed = false;
+    transferredPort.addEventListener('close', () => {
+      peerClosed = true;
+    });
+    const pending = result.connection.bridge.runCommand('hang', [], 10_000);
+    const pendingResult = pending.then(
+      () => 'resolved',
+      (error: unknown) => (error instanceof VivariEmbedConnectionError && error.code === 'disposed' ? 'disposed' : 'rejected'),
+    );
+    result.connection.dispose();
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.equal(peerClosed, true);
+    const settled = await Promise.race([
+      pendingResult,
+      new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 50)),
+    ]);
+    assert.equal(settled, 'disposed');
+    assert.equal(iframe.loadListeners.size, 0);
+  } finally {
+    result.connection.bridge.dispose();
+    embedded.dispose();
+    result.connection.dispose();
+  }
 });
 
 // ---- panel slots ------------------------------------------------------------------

@@ -28,6 +28,24 @@ export type EmbedHandshakeRejection =
   | 'nonce_mismatch'
   | 'untrusted_origin';
 
+export type VivariEmbedConnectionErrorCode =
+  | HandshakeHelloFailure
+  | 'nonce_mismatch'
+  | 'handshake_timeout'
+  | 'disposed'
+  | 'not_connected'
+  | 'target_unavailable'
+  | 'post_message_failed';
+
+export class VivariEmbedConnectionError extends Error {
+  readonly code: VivariEmbedConnectionErrorCode;
+
+  constructor(code: VivariEmbedConnectionErrorCode) {
+    super(`vivari_embed: runtime_not_connected (${code})`);
+    this.code = code;
+  }
+}
+
 export type EmbedHandshakeOutcome =
   | { readonly ok: true; readonly protocol: typeof VIVARI_EMBED_PROTOCOL_VERSION }
   | { readonly ok: false; readonly reason: EmbedHandshakeRejection };
@@ -57,12 +75,6 @@ export interface VivariEmbedRuntimeBridge {
   previewStatus(): Promise<VivariPreviewStatus>;
   readConsole(limit?: number): Promise<readonly VivariConsoleEntry[]>;
   dispose(): void;
-}
-
-class EmbedRuntimeClosedError extends Error {
-  constructor() {
-    super('vivari_embed: runtime_not_connected');
-  }
 }
 
 class Bridge {
@@ -95,8 +107,13 @@ class Bridge {
     if (this.disposed) return;
     if (!this.open) {
       const handshake = parseHandshakeHello(event.data);
-      if (!handshake.ok || handshake.value.nonce !== this.expectedNonce) {
-        this.rejectReady(new EmbedRuntimeClosedError());
+      if (!handshake.ok) {
+        this.rejectReady(new VivariEmbedConnectionError(handshake.reason));
+        this.closePort();
+        return;
+      }
+      if (handshake.value.nonce !== this.expectedNonce) {
+        this.rejectReady(new VivariEmbedConnectionError('nonce_mismatch'));
         this.closePort();
         return;
       }
@@ -115,14 +132,14 @@ class Bridge {
   };
 
   whenReady(): Promise<void> {
-    if (this.disposed) return Promise.reject(new EmbedRuntimeClosedError());
+    if (this.disposed) return Promise.reject(new VivariEmbedConnectionError('disposed'));
     if (this.open) return Promise.resolve();
     if (this.readyPromise === null) {
       this.readyPromise = new Promise<void>((resolve, reject) => {
         this.readyResolve = resolve;
         this.readyReject = reject;
         this.readyTimer = setTimeout(() => {
-          this.rejectReady(new EmbedRuntimeClosedError());
+          this.rejectReady(new VivariEmbedConnectionError('handshake_timeout'));
           this.closePort();
         }, this.handshakeTimeoutMs);
       });
@@ -173,10 +190,10 @@ class Bridge {
     this.port.removeEventListener('message', this.onMessage);
     for (const entry of this.pending.values()) {
       if (entry.timer !== null) clearTimeout(entry.timer);
-      entry.reject(new EmbedRuntimeClosedError());
+      entry.reject(new VivariEmbedConnectionError('disposed'));
     }
     this.pending.clear();
-    this.rejectReady(new EmbedRuntimeClosedError());
+    this.rejectReady(new VivariEmbedConnectionError('disposed'));
     this.closePort();
   }
 
@@ -188,7 +205,8 @@ class Bridge {
 
   private request(payload: Readonly<{ type: string; requestId: string } & Record<string, unknown>>, timeoutMs?: number, signal?: AbortSignal): Promise<unknown> {
     const effectiveTimeoutMs = timeoutMs ?? this.requestTimeoutMs;
-    if (this.disposed || !this.open) return Promise.reject(new EmbedRuntimeClosedError());
+    if (this.disposed) return Promise.reject(new VivariEmbedConnectionError('disposed'));
+    if (!this.open) return Promise.reject(new VivariEmbedConnectionError('not_connected'));
     return new Promise((resolve, reject) => {
       const entry: PendingRequest = { resolve, reject, timer: null };
       this.pending.set(payload.requestId, entry);

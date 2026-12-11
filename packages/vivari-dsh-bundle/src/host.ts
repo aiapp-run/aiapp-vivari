@@ -1,6 +1,21 @@
 import { parseVivariOrigin } from './boundary.ts';
 import { registerVivariTools, type VivariDshToolRegistry, type VivariRuntimeBridge } from './tools.ts';
 
+export { createVivariIframeConnection } from './connector.ts';
+export { VivariEmbedConnectionError } from './client.ts';
+export type { VivariEmbedConnectionErrorCode } from './client.ts';
+export type {
+  CreateVivariIframeConnectionOptions,
+  VivariIframeConnection,
+  VivariIframeConnectionFailure,
+  VivariIframeConnectionResult,
+  VivariIframeContainerLike,
+  VivariIframeLike,
+  VivariIframeTarget,
+  VivariIframeWindowLike,
+  VivariParentWindowLike,
+} from './connector.ts';
+
 export const inject = ['tools'] as const;
 
 export interface VivariDshHostContext {
