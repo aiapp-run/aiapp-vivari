@@ -19,7 +19,7 @@ Variables used in this document:
 
 ## Upstream runtime pin
 
-The Vivari browser runtime is prepared from the pinned fork (`https://github.com/domon-ai/vivari.git`, submodule `vendor/vivari` in the `aiapp-dsh` product repository) at commit `6c9a5a36f4899b7e140d8f0011e9bf448eb77bda` (16 fork commits on upstream `d2719f9fdd9a0f4feafde7e2e5a9efd46d8c06ff`). `scripts/vivari-runtime-pin.json` records the commit, the required preparation format `2`, and the required prepared assets (`prepared.json` marker, `source/packages/core/dist/index.js`, `source/packages/core/dist/index.d.ts`, `source/packages/studio/public/vendor/npm-pack.bin`, `studio/packages/studio/node_modules/vite/package.json`).
+The Vivari browser runtime is prepared from the pinned fork (`https://github.com/domon-ai/vivari.git`, submodule `vendor/vivari` in this `aiapp-vivari` repository) at commit `6c9a5a36f4899b7e140d8f0011e9bf448eb77bda` (16 fork commits on upstream `d2719f9fdd9a0f4feafde7e2e5a9efd46d8c06ff`). `scripts/vivari-runtime-pin.json` records the commit, the required preparation format `2`, and the required prepared assets (`prepared.json` marker, `source/packages/core/dist/index.js`, `source/packages/core/dist/index.d.ts`, `source/packages/studio/public/vendor/npm-pack.bin`, `studio/packages/studio/node_modules/vite/package.json`).
 
 Verify the pin before any release step:
 
@@ -29,7 +29,7 @@ node --check scripts/verify-vivari-runtime-pin.mjs
 node --test --test-concurrency=1 tests/vivari-runtime-pin.test.mjs
 ```
 
-The validator fails closed on commit drift (recorded commit versus the authoritative pin embedded in `scripts/verify-vivari-runtime-pin.mjs`, and — when an `aiapp-dsh` checkout is supplied via `options.dshDir` — versus the live `packages/dsh-vivari-runtime/README.md`), on a stale preparation format `1`, on missing prepared assets, on baked host paths inside prepared assets, and on prototype-polluted pin documents. Inside `aiapp-dsh`, the preparation identity is `{format}-{revision}-{lockDigest12}` under `.local/vivari/`; when a prepared cache root is supplied to the validator it audits the marker and scans the required assets directly.
+The validator fails closed on commit drift (recorded commit versus the authoritative pin embedded in `scripts/verify-vivari-runtime-pin.mjs`, and versus the live `packages/vivari-runtime/README.md`), on a stale preparation format `1`, on missing prepared assets, on baked host paths inside prepared assets, and on prototype-polluted pin documents. Inside `aiapp-vivari`, the preparation identity is `{format}-{revision}-{lockDigest12}` under `.local/vivari/`; when a prepared cache root is supplied to the validator it audits the marker and scans the required assets directly.
 
 ## Step 1: Local development
 

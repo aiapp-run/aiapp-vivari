@@ -16,6 +16,8 @@
     "packages/vivari-site/src/**/*.ts",
     "packages/vivari-site/tests/**/*.ts",
     "packages/vivari-dsh-bundle/src/**/*.ts",
-    "packages/vivari-dsh-bundle/tests/**/*.ts"
+    "packages/vivari-dsh-bundle/tests/**/*.ts",
+    "packages/vivari-runtime/src/**/*.ts",
+    "packages/vivari-runtime/tests/**/*.ts"
   ]
 }

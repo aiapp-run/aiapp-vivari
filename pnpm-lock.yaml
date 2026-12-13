@@ -17,6 +17,8 @@ importers:
 
   packages/vivari-dsh-bundle: {}
 
+  packages/vivari-runtime: {}
+
   packages/vivari-site: {}
 
 packages:

@@ -9,7 +9,9 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-transform-types --test --test-concurrency=1 packages/vivari-site/tests/*.test.ts packages/vivari-dsh-bundle/tests/*.test.ts && node --test --test-concurrency=1 tests/vivari-test-port-band.test.mjs tests/vivari-hygiene.test.mjs tests/vivari-runtime-pin.test.mjs tests/vivari-full-stack-e2e.test.mjs",
+    "prepare:vivari": "node --experimental-transform-types packages/vivari-runtime/src/prepare.ts",
+    "verify:vivari": "node --experimental-transform-types --test --test-concurrency=1 packages/vivari-runtime/tests/*.test.ts && node --experimental-transform-types packages/vivari-runtime/check.ts",
+    "test": "node --experimental-transform-types --test --test-concurrency=1 packages/vivari-site/tests/*.test.ts packages/vivari-dsh-bundle/tests/*.test.ts packages/vivari-runtime/tests/*.test.ts && node --test --test-concurrency=1 tests/vivari-test-port-band.test.mjs tests/vivari-hygiene.test.mjs tests/vivari-runtime-pin.test.mjs tests/vivari-full-stack-e2e.test.mjs",
     "test:core-assembly": "node --test --test-concurrency=1 tests/vivari-core-assembly.test.mjs",
     "test:hosted-l3-admission": "node --test --test-concurrency=1 tests/vivari-hosted-l3-admission.test.mjs",
     "verify": "pnpm typecheck && pnpm test"

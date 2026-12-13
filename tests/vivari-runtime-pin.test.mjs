@@ -34,7 +34,7 @@ function makePinDoc(overrides = {}) {
       cacheIdentity: '{format}-{revision}-{lockDigest12}',
       cacheRoot: '.local/vivari',
       lockDigestInputs: [
-        'packages/dsh-vivari-runtime/inputs/vivari-package-lock.json',
+        'packages/vivari-runtime/inputs/vivari-package-lock.json',
         'vendor/vivari/packages/studio/bun.lock',
       ],
     },
@@ -178,24 +178,24 @@ test('vivari runtime pin: the live fork README cross-check drifts fail closed an
   const driftRoot = makeTempRoot('readme-drift')
   const matchRoot = makeTempRoot('readme-match')
   try {
-    mkdirSync(join(driftRoot, 'packages/dsh-vivari-runtime'), { recursive: true })
+    mkdirSync(join(driftRoot, 'packages/vivari-runtime'), { recursive: true })
     writeFileSync(
-      join(driftRoot, 'packages/dsh-vivari-runtime/README.md'),
+      join(driftRoot, 'packages/vivari-runtime/README.md'),
       `The pin is the fork branch tip ${DRIFT_COMMIT} (stale).\n`,
       'utf8',
     )
-    mkdirSync(join(matchRoot, 'packages/dsh-vivari-runtime'), { recursive: true })
+    mkdirSync(join(matchRoot, 'packages/vivari-runtime'), { recursive: true })
     writeFileSync(
-      join(matchRoot, 'packages/dsh-vivari-runtime/README.md'),
+      join(matchRoot, 'packages/vivari-runtime/README.md'),
       `The pin is the fork branch tip ${AUTHORITATIVE_PIN_COMMIT} (16 fork commits).\n`,
       'utf8',
     )
 
-    const driftResult = verifyVivariRuntimePin({ dshDir: driftRoot })
+    const driftResult = verifyVivariRuntimePin({ runtimeRepoDir: driftRoot })
     assert.equal(driftResult.ok, false)
-    assert.ok(driftResult.errors.some((error) => error.includes('commit drift: the live dsh-vivari-runtime README no longer records the pinned commit')))
+    assert.ok(driftResult.errors.some((error) => error.includes('commit drift: the live vivari-runtime README no longer records the pinned commit')))
 
-    const matchResult = verifyVivariRuntimePin({ dshDir: matchRoot })
+    const matchResult = verifyVivariRuntimePin({ runtimeRepoDir: matchRoot })
     assert.equal(matchResult.ok, true, matchResult.errors.join('\n'))
     assert.ok(matchResult.checks.includes('live-fork-readme'))
   } finally {

@@ -15,7 +15,7 @@
     "cacheIdentity": "{format}-{revision}-{lockDigest12}",
     "cacheRoot": ".local/vivari",
     "lockDigestInputs": [
-      "packages/dsh-vivari-runtime/inputs/vivari-package-lock.json",
+      "packages/vivari-runtime/inputs/vivari-package-lock.json",
       "vendor/vivari/packages/studio/bun.lock"
     ]
   },

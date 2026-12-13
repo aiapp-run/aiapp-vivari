@@ -1,0 +1,23 @@
+{
+  "name": "@aiapp-vivari/runtime",
+  "version": "0.1.0",
+  "description": "Pinned Vivari browser runtime toolchain, local receiver builder, and contracts for aiapp-vivari.",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./server": "./src/server.ts",
+    "./local-assets": "./src/local-assets.ts",
+    "./local-channel": "./src/local-channel.ts",
+    "./connection-handoff": "./src/connection-handoff.ts",
+    "./network-boundary": "./src/network-boundary.ts",
+    "./prepared": "./src/prepared.ts",
+    "./source-contract": "./src/source-contract.ts",
+    "./launch-contract": "./src/launch-contract.ts",
+    "./relay-contract": "./src/relay-contract.ts",
+    "./runtime-source": "./src/runtime-source.ts",
+    "./client-id-preview-router": "./src/client-id-preview-router.ts"
+  },
+  "scripts": {
+    "test": "node --experimental-transform-types --test --test-concurrency=1 tests/local-assets.test.ts tests/local-channel.test.ts tests/connection-handoff.test.ts tests/local-network-transform.test.ts tests/local-service-worker-scope.test.ts tests/client-id-preview-router.test.ts tests/prepared.test.ts tests/receiver-staging.test.ts tests/receiver-identity.test.ts tests/receiver-build-inputs.test.ts tests/runtime-source.test.ts tests/studio-source.test.ts"
+  }
+}

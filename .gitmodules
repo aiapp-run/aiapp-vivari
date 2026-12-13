@@ -1,0 +1,3 @@
+[submodule "vendor/vivari"]
+	path = vendor/vivari
+	url = https://github.com/domon-ai/vivari.git

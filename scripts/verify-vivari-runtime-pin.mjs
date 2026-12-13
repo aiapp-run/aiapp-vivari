@@ -242,15 +242,15 @@ export function auditPreparedCache(cacheRoot, pin) {
   return aggregated
 }
 
-function auditLiveForkReadme(dshDir, pin, errors) {
-  const readmePath = join(dshDir, 'packages/dsh-vivari-runtime/README.md')
+function auditLiveForkReadme(runtimeRepoDir, pin, errors) {
+  const readmePath = join(runtimeRepoDir, 'packages/vivari-runtime/README.md')
   if (!existsSync(readmePath)) {
     errors.push(`live fork README missing at ${readmePath}`)
     return
   }
   const text = readFileSync(readmePath, 'utf8')
   if (!text.includes(pin.commit)) {
-    errors.push(`commit drift: the live dsh-vivari-runtime README no longer records the pinned commit ${pin.commit}`)
+    errors.push(`commit drift: the live vivari-runtime README no longer records the pinned commit ${pin.commit}`)
   }
 }
 
@@ -285,9 +285,18 @@ export function verifyVivariRuntimePin(options = {}) {
     )
   }
 
-  if (pin !== null && typeof options.dshDir === 'string') {
+  const liveReadmeRoot =
+    typeof options.runtimeRepoDir === 'string'
+      ? resolve(options.runtimeRepoDir)
+      : typeof options.dshDir === 'string'
+        ? resolve(options.dshDir)
+        : existsSync(join(repoRoot, 'packages/vivari-runtime/README.md'))
+          ? repoRoot
+          : null
+
+  if (pin !== null && liveReadmeRoot !== null) {
     checks.push('live-fork-readme')
-    auditLiveForkReadme(resolve(options.dshDir), pin, errors)
+    auditLiveForkReadme(liveReadmeRoot, pin, errors)
   }
 
   return { ok: errors.length === 0, checks, pin, errors }
