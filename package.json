@@ -4,6 +4,14 @@
   "description": "Vivari browser-runtime AIApp: standalone Vivari Studio, single-origin clientId-routed preview SW, and standard DSH plugin bundle.",
   "type": "module",
   "private": true,
+  "aiapp": {
+    "schemaVersion": 1,
+    "id": "aiapp-vivari",
+    "render": "static",
+    "executionTarget": "shared-isolate",
+    "allowedEgress": [],
+    "requiredServices": []
+  },
   "engines": {
     "node": ">=22.18.0"
   },
