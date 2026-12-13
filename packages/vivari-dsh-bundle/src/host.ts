@@ -16,8 +16,8 @@ import {
 import { registerVivariTools, type VivariDshToolRegistry, type VivariRuntimeBridge } from './tools.ts';
 
 export { createVivariIframeConnection } from './connector.ts';
-export { VivariEmbedConnectionError } from './client.ts';
-export type { VivariEmbedConnectionErrorCode } from './client.ts';
+export { VivariEmbedConnectionError } from './embed-bridge.ts';
+export type { VivariEmbedConnectionErrorCode } from './embed-bridge.ts';
 export type {
   CreateVivariIframeConnectionOptions,
   VivariIframeConnection,
@@ -34,6 +34,14 @@ export const inject = ['tools'] as const;
 
 export interface VivariDshHostContext {
   readonly tools: VivariDshToolRegistry;
+  readonly get?: (service: string) => unknown;
+}
+
+export interface VivariDomonAuthServiceLike {
+  getServiceAuth(request: {
+    readonly serviceAlias: string;
+    readonly scopes: readonly string[];
+  }): Promise<{ readonly mode: 'sso' } | { readonly mode: 'bearer'; readonly token: string }>;
 }
 
 export interface VivariDshBundleConfig {
@@ -64,6 +72,7 @@ export interface RemoteVivariBridgeOptions {
   readonly serviceOrigin: string;
   readonly serviceAlias?: string;
   readonly bearerToken?: string;
+  readonly resolveDomonAuth?: () => VivariDomonAuthServiceLike | undefined;
   readonly fetchImpl?: typeof fetch;
 }
 
@@ -87,6 +96,7 @@ export function createRemoteVivariBridge(options: RemoteVivariBridgeOptions): Vi
     typeof options.bearerToken === 'string' && options.bearerToken.length > 0
       ? options.bearerToken
       : undefined;
+  const resolveDomonAuth = options.resolveDomonAuth;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const endpoint = `${serviceOrigin}/service/${encodeURIComponent(alias)}`;
 
@@ -94,15 +104,28 @@ export function createRemoteVivariBridge(options: RemoteVivariBridgeOptions): Vi
     operation: string,
     payload: Readonly<Record<string, unknown>>,
   ): Promise<Record<string, unknown>> => {
+    let resolvedBearer = bearerToken;
+    if (resolvedBearer === undefined) {
+      const domonAuth = resolveDomonAuth?.();
+      if (domonAuth !== undefined) {
+        const auth = await domonAuth.getServiceAuth({
+          serviceAlias: alias,
+          scopes: ['service:vivari:run'],
+        });
+        if (auth.mode === 'bearer') {
+          resolvedBearer = auth.token;
+        }
+      }
+    }
     const headers: Record<string, string> = {
       accept: 'application/json',
       'content-type': 'application/json',
-      ...(bearerToken !== undefined ? { authorization: `Bearer ${bearerToken}` } : {}),
+      ...(resolvedBearer !== undefined ? { authorization: `Bearer ${resolvedBearer}` } : {}),
     };
     const res = await fetchImpl(endpoint, {
       method: 'POST',
       headers,
-      ...(bearerToken !== undefined ? {} : { credentials: 'same-origin' }),
+      ...(resolvedBearer !== undefined ? {} : { credentials: 'same-origin' }),
       body: JSON.stringify({ operation, payload }),
     });
     const parsed: unknown = await res.json().catch(() => null);
@@ -171,6 +194,14 @@ export function createHandshakeNonce(): string {
 
 const noopDisposer = (): void => {};
 
+const isVivariDomonAuthService = (value: unknown): value is VivariDomonAuthServiceLike =>
+  typeof value === 'object' && value !== null && 'getServiceAuth' in value && typeof value.getServiceAuth === 'function';
+
+const resolveVivariDomonAuth = (ctx: VivariDshHostContext): VivariDomonAuthServiceLike | undefined => {
+  const service: unknown = ctx.get?.('domonAuth');
+  return isVivariDomonAuthService(service) ? service : undefined;
+};
+
 export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig): () => void {
   const origin = resolveVivariOrigin(config);
   if (!origin.configured) return noopDisposer;
@@ -188,6 +219,7 @@ export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig):
   const bridge = createRemoteVivariBridge({
     serviceOrigin: parsedServiceOrigin.value,
     serviceAlias: alias,
+    resolveDomonAuth: () => resolveVivariDomonAuth(ctx),
     ...(typeof config.bearerToken === 'string' && config.bearerToken.length > 0
       ? { bearerToken: config.bearerToken }
       : {}),

@@ -1,4 +1,4 @@
-import { createEmbedRuntimeBridge, VivariEmbedConnectionError, type VivariEmbedRuntimeBridge } from './client.ts';
+import { createEmbedRuntimeBridge, VivariEmbedConnectionError, type VivariEmbedRuntimeBridge } from './embed-bridge.ts';
 import { createHandshakeNonce, resolveVivariOrigin } from './host.ts';
 import { buildVivariPanelEmbedUrl } from './panel.ts';
 import { parseVivariOrigin } from './boundary.ts';

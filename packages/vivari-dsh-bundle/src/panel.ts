@@ -1,5 +1,5 @@
 import { parseVivariOrigin } from './boundary.ts';
-import { buildEmbedUrl } from './client.ts';
+import { buildEmbedUrl } from './embed-bridge.ts';
 import type { VivariOfficialSlot } from './protocol.ts';
 
 export const VIVARI_PANEL_ID = 'vivari-preview';
