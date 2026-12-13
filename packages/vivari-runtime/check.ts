@@ -35,7 +35,7 @@ const files = ['src/server.ts', 'launch.ts', 'bootstrap.ts', 'runtime-config.ts'
   'local-runtime-main.ts', 'src/local-channel.ts', 'tests/local-channel.test.ts', 'src/local-network-transform.ts', 'tests/local-network-transform.test.ts',
   'src/connection-handoff.ts', 'tests/connection-handoff.test.ts',
   'src/local-assets.ts', 'tests/local-assets.test.ts', 'src/local-service-worker-scope.ts', 'tests/local-service-worker-scope.test.ts',
-  'tests/receiver-identity.test.ts', 'tests/receiver-build-inputs.test.ts',
+  'src/network-boundary.ts', 'tests/receiver-identity.test.ts', 'tests/receiver-build-inputs.test.ts',
   'src/source-contract.ts', 'src/launch-contract.ts', 'src/relay-contract.ts']
   .map(file => resolve(root, 'packages/vivari-runtime', file))
 files.push(resolve(source, 'packages/studio/src/vite-env.d.ts'),
