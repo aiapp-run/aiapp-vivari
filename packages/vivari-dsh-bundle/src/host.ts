@@ -37,7 +37,7 @@ export interface VivariDshHostContext {
   readonly get?: (service: string) => unknown;
 }
 
-export interface VivariDomonAuthServiceLike {
+export interface VivariAiappAuthServiceLike {
   getServiceAuth(request: {
     readonly serviceAlias: string;
     readonly scopes: readonly string[];
@@ -72,7 +72,7 @@ export interface RemoteVivariBridgeOptions {
   readonly serviceOrigin: string;
   readonly serviceAlias?: string;
   readonly bearerToken?: string;
-  readonly resolveDomonAuth?: () => VivariDomonAuthServiceLike | undefined;
+  readonly resolveAiappAuth?: () => VivariAiappAuthServiceLike | undefined;
   readonly fetchImpl?: typeof fetch;
 }
 
@@ -96,7 +96,7 @@ export function createRemoteVivariBridge(options: RemoteVivariBridgeOptions): Vi
     typeof options.bearerToken === 'string' && options.bearerToken.length > 0
       ? options.bearerToken
       : undefined;
-  const resolveDomonAuth = options.resolveDomonAuth;
+  const resolveAiappAuth = options.resolveAiappAuth;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const endpoint = `${serviceOrigin}/service/${encodeURIComponent(alias)}`;
 
@@ -106,9 +106,9 @@ export function createRemoteVivariBridge(options: RemoteVivariBridgeOptions): Vi
   ): Promise<Record<string, unknown>> => {
     let resolvedBearer = bearerToken;
     if (resolvedBearer === undefined) {
-      const domonAuth = resolveDomonAuth?.();
-      if (domonAuth !== undefined) {
-        const auth = await domonAuth.getServiceAuth({
+      const aiappAuth = resolveAiappAuth?.();
+      if (aiappAuth !== undefined) {
+        const auth = await aiappAuth.getServiceAuth({
           serviceAlias: alias,
           scopes: ['service:vivari:run'],
         });
@@ -194,12 +194,12 @@ export function createHandshakeNonce(): string {
 
 const noopDisposer = (): void => {};
 
-const isVivariDomonAuthService = (value: unknown): value is VivariDomonAuthServiceLike =>
+const isVivariAiappAuthService = (value: unknown): value is VivariAiappAuthServiceLike =>
   typeof value === 'object' && value !== null && 'getServiceAuth' in value && typeof value.getServiceAuth === 'function';
 
-const resolveVivariDomonAuth = (ctx: VivariDshHostContext): VivariDomonAuthServiceLike | undefined => {
-  const service: unknown = ctx.get?.('domonAuth');
-  return isVivariDomonAuthService(service) ? service : undefined;
+const resolveVivariAiappAuth = (ctx: VivariDshHostContext): VivariAiappAuthServiceLike | undefined => {
+  const service: unknown = ctx.get?.('aiappAuth');
+  return isVivariAiappAuthService(service) ? service : undefined;
 };
 
 export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig): () => void {
@@ -219,7 +219,7 @@ export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig):
   const bridge = createRemoteVivariBridge({
     serviceOrigin: parsedServiceOrigin.value,
     serviceAlias: alias,
-    resolveDomonAuth: () => resolveVivariDomonAuth(ctx),
+    resolveAiappAuth: () => resolveVivariAiappAuth(ctx),
     ...(typeof config.bearerToken === 'string' && config.bearerToken.length > 0
       ? { bearerToken: config.bearerToken }
       : {}),
