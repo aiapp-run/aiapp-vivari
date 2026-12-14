@@ -1,0 +1,26 @@
+{
+  // Brand-neutral self-hosting / quick-deploy template for aiapp-vivari.
+  "name": "aiapp-vivari-site",
+  "account_id": "REPLACE_WITH_ACCOUNT_ID",
+  "main": "packages/vivari-site/src/worker.ts",
+  "compatibility_date": "2026-07-12",
+  "observability": { "enabled": true },
+  "vars": {
+    "VIVARI_EMBED_ALLOWED_ORIGINS": ""
+  },
+  "env": {
+    "production": {
+      "name": "aiapp-vivari-prod",
+      "workers_dev": false,
+      "routes": [
+        {
+          "pattern": "vivari.example.com",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "VIVARI_EMBED_ALLOWED_ORIGINS": "https://app.example.com"
+      }
+    }
+  }
+}
