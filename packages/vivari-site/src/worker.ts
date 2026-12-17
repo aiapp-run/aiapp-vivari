@@ -3,14 +3,11 @@ import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_
 import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
 import { buildPreviewLauncherScript, PREVIEW_LAUNCHER_SCRIPT_PATH } from './preview-launcher-script.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
-import { createVivariServiceHandler, type VivariServiceEnv } from './service-provider.ts';
 import { buildEmbedShell, buildStudioShell, resolveShellLocale } from './shells.ts';
 
-export interface VivariSiteEnv extends VivariServiceEnv {
+export interface VivariSiteEnv {
   readonly VIVARI_EMBED_ALLOWED_ORIGINS?: unknown;
 }
-
-const defaultServiceHandler = createVivariServiceHandler();
 
 function withHeaders(body: string, status: number, headers: Readonly<Record<string, string>>): Response {
   return new Response(body, { status, headers });
@@ -67,10 +64,6 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
 }
 
 export async function handleVivariSiteFetch(request: Request, env: VivariSiteEnv): Promise<Response> {
-  const url = new URL(request.url);
-  if (url.pathname === '/service/vivari' && request.method === 'POST') {
-    return defaultServiceHandler(request, env);
-  }
   return handleVivariSiteRequest(request, env);
 }
 
