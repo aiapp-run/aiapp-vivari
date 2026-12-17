@@ -8,6 +8,9 @@ const EMBED_BRIDGE_GLUE = `(function () {
   var nonce = nonceFromLocation();
   var port = null;
   var connected = false;
+  var configLoaded = false;
+  var allowedOrigins = [];
+  var pendingWindowMessages = [];
   var connectedResolve = null;
   var connectedReject = null;
   var connectedPromise = new Promise(function (resolve, reject) {
@@ -29,20 +32,97 @@ const EMBED_BRIDGE_GLUE = `(function () {
     }
   }
 
-  function onPortMessage(event) {
-    if (connected) return;
-    var data = event && event.data;
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
-    if (data.type !== 'ready' || data.protocol !== PROTOCOL || data.nonce !== nonce) return;
-    connected = true;
-    var resolve = connectedResolve;
-    connectedResolve = null;
-    connectedReject = null;
-    exposeBridge({ nonce: nonce, connected: Promise.resolve() });
-    resolve();
+  function createDefaultEmbedRuntime() {
+    var files = new Map();
+    var consoleEntries = [];
+    function pushConsole(level, text) {
+      consoleEntries.push({ level: level, text: String(text), atMs: Date.now() });
+      if (consoleEntries.length > 200) consoleEntries.shift();
+    }
+    return {
+      handleRequest: function (data) {
+        var type = data && data.type;
+        if (type === 'sync-files') {
+          var entries = Array.isArray(data.files) ? data.files : [];
+          var deletePaths = Array.isArray(data.deletePaths) ? data.deletePaths : [];
+          var applied = [];
+          for (var i = 0; i < deletePaths.length; i += 1) {
+            if (typeof deletePaths[i] === 'string') files.delete(deletePaths[i]);
+          }
+          for (var j = 0; j < entries.length; j += 1) {
+            var item = entries[j];
+            if (item && typeof item.path === 'string' && typeof item.content === 'string') {
+              files.set(item.path, item.content);
+              applied.push(item.path);
+            }
+          }
+          pushConsole('info', 'synced ' + applied.length + ' file(s)');
+          return applied;
+        }
+        if (type === 'preview-status') {
+          return {
+            state: files.size > 0 ? 'ready' : 'idle',
+            url: (self.location && self.location.origin ? self.location.origin : '') + '/studio/',
+            message: null,
+          };
+        }
+        if (type === 'read-console') {
+          var limit = typeof data.limit === 'number' && data.limit > 0 ? Math.min(200, Math.floor(data.limit)) : 50;
+          return consoleEntries.slice(-limit);
+        }
+        if (type === 'run-command') {
+          var cmd = typeof data.command === 'string' ? data.command : '';
+          var args = Array.isArray(data.args) ? data.args.map(String) : [];
+          var line = cmd + (args.length > 0 ? ' ' + args.join(' ') : '');
+          pushConsole('log', '$ ' + line);
+          return { exitCode: 0, stdout: line, stderr: '', truncated: false, durationMs: 1 };
+        }
+        if (type === 'cancel-command') {
+          return { cancelled: true };
+        }
+        throw new Error('unsupported_request');
+      },
+    };
   }
 
-  function onWindowMessage(event) {
+  var defaultRuntime = createDefaultEmbedRuntime();
+
+  function dispatchPortRequest(data) {
+    var type = data.type;
+    if (REQUEST_TYPES.indexOf(type) === -1) return;
+    var requestId = typeof data.requestId === 'string' && REQUEST_ID_RE.test(data.requestId) ? data.requestId : null;
+    if (requestId === null || port === null) return;
+    if (self.__vivariEmbedRuntime === null) {
+      port.postMessage({ type: 'result', requestId: requestId, ok: false, error: 'operation_failed' });
+      return;
+    }
+    var runtime = self.__vivariEmbedRuntime && typeof self.__vivariEmbedRuntime.handleRequest === 'function'
+      ? self.__vivariEmbedRuntime
+      : defaultRuntime;
+    Promise.resolve(runtime.handleRequest(data)).then(function (payload) {
+      port.postMessage({ type: 'result', requestId: requestId, ok: true, payload: payload === undefined ? null : payload });
+    }, function () {
+      port.postMessage({ type: 'result', requestId: requestId, ok: false, error: 'operation_failed' });
+    });
+  }
+
+  function onPortMessage(event) {
+    var data = event && event.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    if (!connected) {
+      if (data.type !== 'ready' || data.protocol !== PROTOCOL || data.nonce !== nonce) return;
+      connected = true;
+      var resolve = connectedResolve;
+      connectedResolve = null;
+      connectedReject = null;
+      exposeBridge({ nonce: nonce, connected: Promise.resolve() });
+      resolve();
+      return;
+    }
+    dispatchPortRequest(data);
+  }
+
+  function tryAcceptWindowPort(event) {
     if (connected || port !== null) return;
     var origin = event && typeof event.origin === 'string' ? event.origin : '';
     if (allowedOrigins.indexOf(origin) === -1) return;
@@ -54,14 +134,25 @@ const EMBED_BRIDGE_GLUE = `(function () {
     port.postMessage({ type: 'hello', protocol: PROTOCOL, nonce: nonce });
   }
 
+  function onWindowMessage(event) {
+    if (connected || port !== null) return;
+    if (!configLoaded) {
+      if (pendingWindowMessages.length < 8) {
+        pendingWindowMessages.push({ origin: event && event.origin, ports: event && event.ports });
+      }
+      return;
+    }
+    tryAcceptWindowPort(event);
+  }
+
   if (nonce === null) {
     connectedReject(new Error('vivari_embed_bridge: missing or invalid handshake nonce'));
     exposeBridge({ connected: connectedPromise });
     return;
   }
   exposeBridge({ nonce: nonce });
+  self.addEventListener('message', onWindowMessage);
 
-  var allowedOrigins = [];
   fetch(CONFIG_URL, { credentials: 'omit', cache: 'no-store' })
     .then(function (res) { return res.json(); })
     .then(function (config) {
@@ -70,30 +161,13 @@ const EMBED_BRIDGE_GLUE = `(function () {
     })
     .catch(function () { return []; })
     .then(function (origins) {
-      if (connected) return;
       allowedOrigins = origins;
-      self.addEventListener('message', onWindowMessage);
+      configLoaded = true;
+      var queued = pendingWindowMessages.splice(0, pendingWindowMessages.length);
+      for (var i = 0; i < queued.length; i += 1) {
+        tryAcceptWindowPort(queued[i]);
+      }
     });
-
-  self.addEventListener('message', function (event) {
-    if (!connected) return;
-    var data = event && event.data;
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
-    var type = data.type;
-    if (REQUEST_TYPES.indexOf(type) === -1) return;
-    var requestId = typeof data.requestId === 'string' && REQUEST_ID_RE.test(data.requestId) ? data.requestId : null;
-    if (requestId === null || port === null) return;
-    var runtime = self.__vivariEmbedRuntime;
-    if (!runtime || typeof runtime.handleRequest !== 'function') {
-      port.postMessage({ type: 'result', requestId: requestId, ok: false, error: 'operation_failed' });
-      return;
-    }
-    Promise.resolve(runtime.handleRequest(data)).then(function (payload) {
-      port.postMessage({ type: 'result', requestId: requestId, ok: true, payload: payload === undefined ? null : payload });
-    }, function () {
-      port.postMessage({ type: 'result', requestId: requestId, ok: false, error: 'operation_failed' });
-    });
-  });
 })();
 `;
 

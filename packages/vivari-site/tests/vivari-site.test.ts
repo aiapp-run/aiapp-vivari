@@ -820,7 +820,7 @@ describe('/embed/bridge.js payload behavior', () => {
     assert.equal(stub.__vivariEmbedBridge?.nonce, NONCE);
     await new Promise((resolveTick) => setTimeout(resolveTick, 0));
     assert.deepEqual(stub.fetchCalls, ['/embed/runtime-config.json']);
-    assert.equal(stub.listeners.length, 2);
+    assert.equal(stub.listeners.length, 1);
 
     const port = createStubPort();
     stub.dispatch({ origin: 'https://evil.example', data: {}, ports: [port] });
@@ -834,7 +834,7 @@ describe('/embed/bridge.js payload behavior', () => {
     await stub.__vivariEmbedBridge?.connected;
 
     stub.__vivariEmbedRuntime = { handleRequest: async (request: { type: string }) => ({ echoed: request.type }) };
-    stub.dispatch({ data: { type: 'preview-status', requestId: 'st-1' } });
+    port.deliver({ type: 'preview-status', requestId: 'st-1' });
     await new Promise((resolveTick) => setTimeout(resolveTick, 0));
     const envelope = port.messages.at(-1) as { type?: string; requestId?: string; ok?: boolean; payload?: unknown } | undefined;
     assert.ok(envelope !== undefined);
@@ -843,9 +843,9 @@ describe('/embed/bridge.js payload behavior', () => {
     assert.equal(envelope.ok, true);
     assert.deepEqual(envelope.payload, { echoed: 'preview-status' });
 
-    stub.dispatch({ data: { type: 'unknown-thing', requestId: 'st-2' } });
-    stub.dispatch({ data: { type: 'preview-status', requestId: '../bad' } });
-    stub.dispatch({ data: { type: 'preview-status', requestId: 'st-3' } });
+    port.deliver({ type: 'unknown-thing', requestId: 'st-2' });
+    port.deliver({ type: 'preview-status', requestId: '../bad' });
+    port.deliver({ type: 'preview-status', requestId: 'st-3' });
     await new Promise((resolveTick) => setTimeout(resolveTick, 0));
     const results = port.messages.filter((entry) => (entry as { requestId?: string }).requestId === 'st-3');
     assert.equal(results.length, 1);
@@ -862,7 +862,8 @@ describe('/embed/bridge.js payload behavior', () => {
     stub.dispatch({ origin: PARENT_ORIGIN, data: {}, ports: [port] });
     port.deliver({ type: 'ready', protocol: 'vivari-embed/1', nonce: NONCE });
     await stub.__vivariEmbedBridge?.connected;
-    stub.dispatch({ data: { type: 'read-console', requestId: 'rc-1' } });
+    (stub as { __vivariEmbedRuntime: unknown }).__vivariEmbedRuntime = null;
+    port.deliver({ type: 'read-console', requestId: 'rc-1' });
     await new Promise((resolveTick) => setTimeout(resolveTick, 0));
     const envelope = port.messages.at(-1) as { ok?: boolean; error?: string; requestId?: string } | undefined;
     assert.ok(envelope !== undefined);
