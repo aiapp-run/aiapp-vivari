@@ -67,13 +67,15 @@ test('P0-05: /embed/bridge.js buffers early port transfer, completes handshake, 
 
     const synced = await parentBridge.syncFiles([{ path: 'src/app.ts', content: 'export const x = 1;\n' }], []);
     assert.deepEqual(synced, ['src/app.ts']);
+    assert.equal((await parentBridge.previewStatus()).state, 'idle');
+
+    const syncedEntry = await parentBridge.syncFiles([{ path: 'index.html', content: '<h1>hi</h1>' }], []);
+    assert.deepEqual(syncedEntry, ['index.html']);
 
     const readyStatus = await parentBridge.previewStatus();
     assert.equal(readyStatus.state, 'ready');
 
-    const cmd = await parentBridge.runCommand('echo', ['hello'], 1000);
-    assert.equal(cmd.exitCode, 0);
-    assert.ok(cmd.stdout.includes('echo hello'));
+    await assert.rejects(() => parentBridge.runCommand('echo', ['hello'], 1000));
 
     const logs = await parentBridge.readConsole(10);
     assert.ok(logs.length >= 2);

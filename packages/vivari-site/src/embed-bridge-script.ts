@@ -60,8 +60,9 @@ const EMBED_BRIDGE_GLUE = `(function () {
           return applied;
         }
         if (type === 'preview-status') {
+          var hasEntry = files.has('index.html') || files.has('/index.html');
           return {
-            state: files.size > 0 ? 'ready' : 'idle',
+            state: hasEntry ? 'ready' : 'idle',
             url: (self.location && self.location.origin ? self.location.origin : '') + '/studio/',
             message: null,
           };
@@ -71,11 +72,7 @@ const EMBED_BRIDGE_GLUE = `(function () {
           return consoleEntries.slice(-limit);
         }
         if (type === 'run-command') {
-          var cmd = typeof data.command === 'string' ? data.command : '';
-          var args = Array.isArray(data.args) ? data.args.map(String) : [];
-          var line = cmd + (args.length > 0 ? ' ' + args.join(' ') : '');
-          pushConsole('log', '$ ' + line);
-          return { exitCode: 0, stdout: line, stderr: '', truncated: false, durationMs: 1 };
+          throw new Error('command_execution_unsupported');
         }
         if (type === 'cancel-command') {
           return { cancelled: true };
@@ -99,7 +96,9 @@ const EMBED_BRIDGE_GLUE = `(function () {
     var runtime = self.__vivariEmbedRuntime && typeof self.__vivariEmbedRuntime.handleRequest === 'function'
       ? self.__vivariEmbedRuntime
       : defaultRuntime;
-    Promise.resolve(runtime.handleRequest(data)).then(function (payload) {
+    Promise.resolve().then(function () {
+      return runtime.handleRequest(data);
+    }).then(function (payload) {
       port.postMessage({ type: 'result', requestId: requestId, ok: true, payload: payload === undefined ? null : payload });
     }, function () {
       port.postMessage({ type: 'result', requestId: requestId, ok: false, error: 'operation_failed' });
