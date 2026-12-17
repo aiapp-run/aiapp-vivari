@@ -3,7 +3,7 @@ import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_
 import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
 import { buildPreviewLauncherScript, PREVIEW_LAUNCHER_SCRIPT_PATH } from './preview-launcher-script.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
-import { buildEmbedShell, buildStudioShell, resolveShellLocale } from './shells.ts';
+import { buildEmbedShell, buildStudioShell, normalizeShellLocaleTag, resolveShellLocale } from './shells.ts';
 
 export interface VivariSiteEnv {
   readonly VIVARI_EMBED_ALLOWED_ORIGINS?: unknown;
@@ -37,9 +37,25 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
       'cache-control': 'no-store',
     });
   }
-  const locale = resolveShellLocale(url.searchParams.get('lang'), request.headers.get('accept-language'));
+  const rawLangQuery = url.searchParams.get('lang') ?? url.searchParams.get('locale');
+  const normalizedLangQuery = normalizeShellLocaleTag(rawLangQuery);
+  const locale = resolveShellLocale(
+    normalizedLangQuery,
+    request.headers.get('accept-language'),
+    request.headers.get('cookie'),
+  );
+  const queryLocaleHeaders = (base: Readonly<Record<string, string>>): Record<string, string> => {
+    const out: Record<string, string> = { ...base, vary: 'Accept-Language, Cookie' };
+    if (rawLangQuery !== null && (locale === 'zh' || locale === 'en')) {
+      const canonical = locale === 'zh' ? 'zh-CN' : 'en';
+      const domainAttr = url.hostname.endsWith('.aiapp.run') && url.hostname !== 'aiapp.run' ? '; Domain=.aiapp.run' : '';
+      const secureAttr = url.protocol === 'https:' ? '; Secure' : '';
+      out['set-cookie'] = `aiapp_locale=${canonical}; Path=/; SameSite=Lax; Max-Age=31536000${domainAttr}${secureAttr}`;
+    }
+    return out;
+  };
   if (pathname === '/' || pathname === '/studio' || pathname.startsWith('/studio/')) {
-    return withHeaders(bodyFor(buildStudioShell(locale)), 200, { ...VIVARI_HEADER_POLICY.studio, 'content-type': 'text/html; charset=utf-8' });
+    return withHeaders(bodyFor(buildStudioShell(locale)), 200, queryLocaleHeaders({ ...VIVARI_HEADER_POLICY.studio, 'content-type': 'text/html; charset=utf-8' }));
   }
   if (pathname === '/embed' || pathname.startsWith('/embed/')) {
     const allowedOrigins = parseEmbedAllowedOrigins(env?.[EMBED_ALLOWED_ORIGINS_VAR]);

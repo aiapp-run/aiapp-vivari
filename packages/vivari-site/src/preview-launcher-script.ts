@@ -24,9 +24,14 @@ const PREVIEW_LAUNCHER_PAGE_GLUE = `
       if (iframe.parentNode === target) iframe.remove();
     },
     onStatusChange: (state) => {
-      if (state.kind === 'registering') status.textContent = 'Registering the root preview service worker…';
-      else if (state.kind === 'ready') status.textContent = 'Preview is ready.';
-      else status.textContent = state.reason;
+      const isZh = String(document.documentElement?.lang || '').toLowerCase().startsWith('zh');
+      if (state.kind === 'registering') {
+        status.textContent = isZh ? '正在注册根预览 Service Worker…' : 'Registering the root preview service worker…';
+      } else if (state.kind === 'ready') {
+        status.textContent = isZh ? '预览已就绪。' : 'Preview is ready.';
+      } else {
+        status.textContent = state.reason;
+      }
     },
   });
   let handle = launchPreview(optionsFor(null));

@@ -16,11 +16,44 @@ export function escapeHtml(value: unknown): string {
     .replaceAll("'", '&#39;');
 }
 
-/** The locale is taken from an explicit `?lang=` override when it is exactly
- * `zh` or `en`, otherwise from the Accept-Language header's zh/en entries,
- * otherwise English. Anything unparsable fails closed to English. */
-export function resolveShellLocale(rawOverride: unknown, rawAcceptLanguage: unknown): VivariShellLocale {
+export function normalizeShellLocaleTag(raw: unknown): VivariShellLocale | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 64 || CONTROL_CHARS_RE.test(trimmed)) return null;
+  const primary = trimmed.toLowerCase().split(/[-_]/)[0];
+  if (primary === 'zh') return 'zh';
+  if (primary === 'en') return 'en';
+  return null;
+}
+
+function readCookieShellLocale(rawCookie: unknown): VivariShellLocale | null {
+  if (typeof rawCookie !== 'string' || rawCookie.length === 0 || CONTROL_CHARS_RE.test(rawCookie)) return null;
+  for (const part of rawCookie.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    if (part.slice(0, eqIdx).trim() === 'aiapp_locale') {
+      const val = part.slice(eqIdx + 1).trim();
+      try {
+        return normalizeShellLocaleTag(decodeURIComponent(val));
+      } catch {
+        return normalizeShellLocaleTag(val);
+      }
+    }
+  }
+  return null;
+}
+
+/** The locale is taken from an explicit `?lang=` override (normalized BCP-47
+ * `zh*` / `en*`), otherwise from `aiapp_locale` cookie, otherwise from the
+ * Accept-Language header's zh/en entries, otherwise English. */
+export function resolveShellLocale(
+  rawOverride: unknown,
+  rawAcceptLanguage: unknown,
+  rawCookie?: unknown,
+): VivariShellLocale {
   if (rawOverride === 'zh' || rawOverride === 'en') return rawOverride;
+  const fromCookie = readCookieShellLocale(rawCookie);
+  if (fromCookie !== null) return fromCookie;
   if (typeof rawAcceptLanguage !== 'string' || rawAcceptLanguage.length === 0 || rawAcceptLanguage.length > 512 || CONTROL_CHARS_RE.test(rawAcceptLanguage)) {
     return 'en';
   }
@@ -66,6 +99,10 @@ interface ShellCopy {
   readonly embedConsole: string;
   readonly embedIsolationFallback: string;
   readonly embedOpenStudio: string;
+  readonly studioTitle: string;
+  readonly embedTitle: string;
+  readonly langToggleLabel: string;
+  readonly langToggleQuery: string;
 }
 
 const SHELL_COPY: Readonly<Record<VivariShellLocale, Readonly<ShellCopy>>> = Object.freeze({
@@ -87,6 +124,10 @@ const SHELL_COPY: Readonly<Record<VivariShellLocale, Readonly<ShellCopy>>> = Obj
     embedIsolationFallback:
       'This surface requires a cross-origin-isolated browser. If the runtime does not activate, open the standalone studio instead.',
     embedOpenStudio: 'Open standalone Vivari Studio',
+    studioTitle: 'Vivari Studio',
+    embedTitle: 'Vivari Embedded Runtime',
+    langToggleLabel: '中文',
+    langToggleQuery: '?lang=zh-CN',
   }),
   zh: Object.freeze({
     studioTagline: 'Vivari 独立工作台：同一源内的完整 IDE、终端与实时预览。',
@@ -106,6 +147,10 @@ const SHELL_COPY: Readonly<Record<VivariShellLocale, Readonly<ShellCopy>>> = Obj
     embedIsolationFallback:
       '本界面需要支持跨源隔离的浏览器。如果运行时未能激活，请改用独立 Studio。',
     embedOpenStudio: '打开独立 Vivari Studio',
+    studioTitle: 'Vivari 工作台',
+    embedTitle: 'Vivari 嵌入式运行时',
+    langToggleLabel: 'EN',
+    langToggleQuery: '?lang=en',
   }),
 });
 
@@ -125,12 +170,12 @@ export function buildStudioShell(locale: VivariShellLocale): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vivari Studio</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}h1{font-size:1.6rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}noscript p{color:#d6a24a}[data-vivari-preview-frame] iframe{display:block;width:100%;min-height:36rem;border:0;background:#fff}</style>
+<title>${text(copy.studioTitle)}</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.6rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}noscript p{color:#d6a24a}[data-vivari-preview-frame] iframe{display:block;width:100%;min-height:36rem;border:0;background:#fff}</style>
 </head>
 <body>
 <main>
-<h1>Vivari Studio</h1>
+<div class="vivari-head"><h1>${text(copy.studioTitle)}</h1><a class="lang-pill" href="${text(copy.langToggleQuery)}" data-testid="vivari-lang-toggle">${text(copy.langToggleLabel)}</a></div>
 <p class="lead">${text(copy.studioTagline)}</p>
 <section>
 <h2>${text(copy.studioIdentityTitle)}</h2>
@@ -170,13 +215,13 @@ export function buildEmbedShell(locale: VivariShellLocale): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vivari Embedded Runtime</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:36rem;margin:0 auto;padding:2rem 1.25rem}h1{font-size:1.35rem;margin:0 0 0.4rem}p{color:#9fb2c5}[data-vivari-runtime-status]{font-size:0.9rem;color:#c9d6e2;border:1px solid #232c36;border-radius:8px;padding:0.6rem 0.8rem}[data-vivari-console]{font-family:ui-monospace,monospace;font-size:0.8rem;background:#0b0f13;border:1px solid #232c36;border-radius:8px;padding:0.6rem 0.8rem;min-height:4rem;white-space:pre-wrap}[data-vivari-isolation-fallback]{font-size:0.85rem;color:#d6a24a}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}</style>
+<title>${text(copy.embedTitle)}</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:36rem;margin:0 auto;padding:2rem 1.25rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.35rem;margin:0 0 0.4rem}p{color:#9fb2c5}[data-vivari-runtime-status]{font-size:0.9rem;color:#c9d6e2;border:1px solid #232c36;border-radius:8px;padding:0.6rem 0.8rem}[data-vivari-console]{font-family:ui-monospace,monospace;font-size:0.8rem;background:#0b0f13;border:1px solid #232c36;border-radius:8px;padding:0.6rem 0.8rem;min-height:4rem;white-space:pre-wrap}[data-vivari-isolation-fallback]{font-size:0.85rem;color:#d6a24a}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}</style>
 <script type="module" src="/embed/bridge.js"></script>
 </head>
 <body>
 <main>
-<h1>Vivari Embedded Runtime</h1>
+<div class="vivari-head"><h1>${text(copy.embedTitle)}</h1><a class="lang-pill" href="${text(copy.langToggleQuery)}" data-testid="vivari-lang-toggle">${text(copy.langToggleLabel)}</a></div>
 <p>${text(copy.embedIntro)}</p>
 <div data-vivari-runtime-status>${text(copy.embedStatus)}</div>
 <div data-vivari-console>${text(copy.embedConsole)}</div>
