@@ -7,6 +7,19 @@
     "VIVARI_EMBED_ALLOWED_ORIGINS": ""
   },
   "env": {
+    "staging": {
+      "name": "aiapp-vivari-staging",
+      "workers_dev": false,
+      "routes": [
+        {
+          "pattern": "staging-vivari.aiapp.run",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "VIVARI_EMBED_ALLOWED_ORIGINS": "https://staging-domon.aiapp.run,https://staging-dsh.aiapp.run"
+      }
+    },
     "production": {
       "name": "aiapp-vivari-prod",
       "workers_dev": false,
