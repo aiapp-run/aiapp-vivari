@@ -30,7 +30,7 @@
         }
       ],
       "vars": {
-        "VIVARI_EMBED_ALLOWED_ORIGINS": "https://domon.ai,https://domon.aiapp.run"
+        "VIVARI_EMBED_ALLOWED_ORIGINS": "https://domon.ai,https://domon.aiapp.run,https://dsh.aiapp.run"
       }
     }
   }

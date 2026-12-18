@@ -81,7 +81,7 @@ cd "$REPO_ROOT"
 npx wrangler deploy --config wrangler.jsonc --env production
 ```
 
-Cloudflare provisions the custom domain on first deploy; subsequent deploys update the worker in place. `VIVARI_EMBED_ALLOWED_ORIGINS` in `env.production.vars` lists the parent origins allowed to frame `/embed/*` (currently `https://domon.ai` and `https://domon.aiapp.run`); never add a wildcard entry. No D1/R2 bindings exist on this worker — the hosted catalog artifacts live behind `aiapp-core`'s publish control plane, and this repository ships no secrets; the embed allowlist stays a plaintext `vars` entry by design.
+Cloudflare provisions the custom domain on first deploy; subsequent deploys update the worker in place. `VIVARI_EMBED_ALLOWED_ORIGINS` in `env.production.vars` lists the parent origins allowed to frame `/embed/*` (currently `https://domon.ai`, `https://domon.aiapp.run`, and `https://dsh.aiapp.run`); never add a wildcard entry. No D1/R2 bindings exist on this worker — the hosted catalog artifacts live behind `aiapp-core`'s publish control plane, and this repository ships no secrets; the embed allowlist stays a plaintext `vars` entry by design.
 
 ## Step 5: Post-deploy smoke checks
 
