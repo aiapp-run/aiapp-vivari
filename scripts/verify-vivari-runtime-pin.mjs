@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const AUTHORITATIVE_PIN_COMMIT = '6c9a5a36f4899b7e140d8f0011e9bf448eb77bda'
-export const AUTHORITATIVE_UPSTREAM_URL = 'https://github.com/domon-ai/vivari.git'
+export const AUTHORITATIVE_UPSTREAM_URL = 'https://github.com/aiapp-run/vivari.git'
 export const AUTHORITATIVE_PREPARATION_FORMAT = 2
 export const REQUIRED_MINIMUM_ASSETS = Object.freeze([
   'prepared.json',

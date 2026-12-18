@@ -16,7 +16,7 @@ cancel relay. The preview origin is a separate Mode B origin and refuses the rec
 page/entry bundle; it serves the Vivari service worker, bridge and runtime assets.
 
 Source is the pinned `vendor/vivari` fork submodule
-(`https://github.com/domon-ai/vivari.git`). The pin is the fork branch tip
+(`https://github.com/aiapp-run/vivari.git`). The pin is the fork branch tip
 `6c9a5a36f4899b7e140d8f0011e9bf448eb77bda` (16 fork commits on upstream
 d2719f9fdd9a0f4feafde7e2e5a9efd46d8c06ff). SDK/WASM
 assets and the isolated Studio dependency installation are prepared from that

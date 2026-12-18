@@ -1,7 +1,7 @@
 {
   "schema": "vivari-runtime-pin.v1",
   "upstream": {
-    "url": "https://github.com/domon-ai/vivari.git",
+    "url": "https://github.com/aiapp-run/vivari.git",
     "sourceMode": "fork-submodule",
     "submodulePath": "vendor/vivari"
   },

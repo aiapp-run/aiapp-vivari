@@ -67,8 +67,15 @@ function parseRunToolInput(input: unknown): { readonly command: string; readonly
   return { command: parsed.value.command, args: parsed.value.args, timeoutMs: parsed.value.timeoutMs };
 }
 
-export function createVivariToolDefinitions(bridge: VivariRuntimeBridge): readonly VivariDshToolDefinition[] {
-  return [
+export interface VivariToolRegistrationOptions {
+  readonly supportsRunCommand?: boolean;
+}
+
+export function createVivariToolDefinitions(
+  bridge: VivariRuntimeBridge,
+  options: VivariToolRegistrationOptions = {},
+): readonly VivariDshToolDefinition[] {
+  const defs: VivariDshToolDefinition[] = [
     {
       name: VIVARI_SYNC_WORKSPACE_TOOL_NAME,
       description: 'Sync text files into the Vivari workspace and delete stale paths.',
@@ -101,7 +108,9 @@ export function createVivariToolDefinitions(bridge: VivariRuntimeBridge): readon
         }
       },
     },
-    {
+  ];
+  if (options.supportsRunCommand !== false) {
+    defs.push({
       name: VIVARI_RUN_COMMAND_TOOL_NAME,
       description: 'Run a bounded command inside the Vivari workspace with a timeout and a 64 KiB output cap.',
       parameters: {
@@ -123,7 +132,9 @@ export function createVivariToolDefinitions(bridge: VivariRuntimeBridge): readon
           return { ok: false, error: redactVivariToolError(VIVARI_RUN_COMMAND_TOOL_NAME, error) };
         }
       },
-    },
+    });
+  }
+  defs.push(
     {
       name: VIVARI_PREVIEW_STATUS_TOOL_NAME,
       description: 'Read the current Vivari preview state and URL.',
@@ -158,11 +169,16 @@ export function createVivariToolDefinitions(bridge: VivariRuntimeBridge): readon
         }
       },
     },
-  ];
+  );
+  return defs;
 }
 
-export function registerVivariTools(ctx: { readonly tools: VivariDshToolRegistry }, bridge: VivariRuntimeBridge): () => void {
-  const disposers = createVivariToolDefinitions(bridge).map((tool) => ctx.tools.register(tool));
+export function registerVivariTools(
+  ctx: { readonly tools: VivariDshToolRegistry },
+  bridge: VivariRuntimeBridge,
+  options?: VivariToolRegistrationOptions,
+): () => void {
+  const disposers = createVivariToolDefinitions(bridge, options).map((tool) => ctx.tools.register(tool));
   let disposed = false;
   return () => {
     if (disposed) return;

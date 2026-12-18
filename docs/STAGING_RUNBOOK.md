@@ -19,7 +19,7 @@ Variables used in this document:
 
 ## Upstream runtime pin
 
-The Vivari browser runtime is prepared from the pinned fork (`https://github.com/domon-ai/vivari.git`, submodule `vendor/vivari` in this `aiapp-vivari` repository) at commit `6c9a5a36f4899b7e140d8f0011e9bf448eb77bda` (16 fork commits on upstream `d2719f9fdd9a0f4feafde7e2e5a9efd46d8c06ff`). `scripts/vivari-runtime-pin.json` records the commit, the required preparation format `2`, and the required prepared assets (`prepared.json` marker, `source/packages/core/dist/index.js`, `source/packages/core/dist/index.d.ts`, `source/packages/studio/public/vendor/npm-pack.bin`, `studio/packages/studio/node_modules/vite/package.json`).
+The Vivari browser runtime is prepared from the pinned fork (`https://github.com/aiapp-run/vivari.git`, submodule `vendor/vivari` in this `aiapp-vivari` repository) at commit `6c9a5a36f4899b7e140d8f0011e9bf448eb77bda` (16 fork commits on upstream `d2719f9fdd9a0f4feafde7e2e5a9efd46d8c06ff`). `scripts/vivari-runtime-pin.json` records the commit, the required preparation format `2`, and the required prepared assets (`prepared.json` marker, `source/packages/core/dist/index.js`, `source/packages/core/dist/index.d.ts`, `source/packages/studio/public/vendor/npm-pack.bin`, `studio/packages/studio/node_modules/vite/package.json`).
 
 Verify the pin before any release step:
 

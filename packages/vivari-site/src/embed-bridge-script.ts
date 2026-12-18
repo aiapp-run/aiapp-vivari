@@ -35,9 +35,58 @@ const EMBED_BRIDGE_GLUE = `(function () {
   function createDefaultEmbedRuntime() {
     var files = new Map();
     var consoleEntries = [];
+    var previewUrl = null;
+    var previewRendered = false;
+    var previewFrame = null;
     function pushConsole(level, text) {
       consoleEntries.push({ level: level, text: String(text), atMs: Date.now() });
       if (consoleEntries.length > 200) consoleEntries.shift();
+      if (typeof document === 'object' && document !== null && typeof document.querySelector === 'function') {
+        var consoleEl = document.querySelector('[data-vivari-console]');
+        if (consoleEl) {
+          consoleEl.textContent = consoleEntries.map(function (e) { return '[' + e.level + '] ' + e.text; }).join('\\n');
+        }
+      }
+    }
+    function renderPreviewDom() {
+      var entryHtml = files.get('index.html');
+      if (typeof entryHtml !== 'string') entryHtml = files.get('/index.html');
+      if (typeof entryHtml !== 'string') {
+        previewRendered = false;
+        if (previewUrl && typeof URL === 'function' && typeof URL.revokeObjectURL === 'function') {
+          try { URL.revokeObjectURL(previewUrl); } catch (e) {}
+        }
+        previewUrl = null;
+        return;
+      }
+      if (typeof document !== 'object' || document === null || typeof document.querySelector !== 'function') {
+        previewRendered = true;
+        previewUrl = (self.location && self.location.origin ? self.location.origin : '') + '/embed/';
+        return;
+      }
+      var statusEl = document.querySelector('[data-vivari-runtime-status]');
+      if (statusEl) statusEl.textContent = 'Runtime status: preview rendered.';
+      if (!previewFrame && typeof document.createElement === 'function') {
+        previewFrame = document.createElement('iframe');
+        previewFrame.setAttribute('data-vivari-embed-preview-frame', 'true');
+        previewFrame.setAttribute('sandbox', 'allow-scripts');
+        previewFrame.style.cssText = 'width:100%;min-height:240px;border:1px solid #232c36;border-radius:8px;margin-top:12px;background:#fff;';
+        var mainEl = document.querySelector('main') || document.body;
+        if (mainEl && typeof mainEl.appendChild === 'function') {
+          mainEl.appendChild(previewFrame);
+        }
+      }
+      if (previewUrl && typeof URL === 'function' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(previewUrl); } catch (e) {}
+      }
+      previewUrl = null;
+      if (typeof Blob === 'function' && typeof URL === 'function' && typeof URL.createObjectURL === 'function') {
+        previewUrl = URL.createObjectURL(new Blob([entryHtml], { type: 'text/html' }));
+        if (previewFrame) previewFrame.src = previewUrl;
+      } else if (previewFrame) {
+        previewFrame.srcdoc = entryHtml;
+      }
+      previewRendered = true;
     }
     return {
       handleRequest: function (data) {
@@ -56,14 +105,14 @@ const EMBED_BRIDGE_GLUE = `(function () {
               applied.push(item.path);
             }
           }
+          renderPreviewDom();
           pushConsole('info', 'synced ' + applied.length + ' file(s)');
           return applied;
         }
         if (type === 'preview-status') {
-          var hasEntry = files.has('index.html') || files.has('/index.html');
           return {
-            state: hasEntry ? 'ready' : 'idle',
-            url: (self.location && self.location.origin ? self.location.origin : '') + '/studio/',
+            state: previewRendered ? 'ready' : 'idle',
+            url: previewUrl || ((self.location && self.location.origin ? self.location.origin : '') + '/embed/'),
             message: null,
           };
         }

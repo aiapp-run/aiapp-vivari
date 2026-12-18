@@ -20,6 +20,6 @@ test('Vivari preparation is keyed by the clean fork revision and both lock input
   assert.equal(paths.studioToolchain, resolve(paths.cache, 'studio/packages/studio'))
   assert(paths.cache.startsWith(resolve(productRoot, '.local/vivari') + '/'))
   assert(paths.cache.includes(paths.revision))
-  const forkOrigin = [['dom', 'on-ai'].join(''), 'vivari'].join('/')
+  const forkOrigin = 'aiapp-run/vivari'
   assert.match(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: vivariCheckout, encoding: 'utf8' }), new RegExp(`${forkOrigin}(?:\\.git)?`))
 })

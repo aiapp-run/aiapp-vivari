@@ -724,9 +724,12 @@ test('host apply registers nothing until an origin and a bridge both exist', () 
   assert.equal(invalid.registered.length, 0);
   const broadcastBridge = makeRegistry();
   const disposeBroadcast = applyHost(broadcastBridge, { vivariOrigin: ORIGIN });
-  assert.deepEqual(broadcastBridge.registered.map((entry) => entry.name), TOOL_NAMES);
+  assert.deepEqual(
+    broadcastBridge.registered.map((entry) => entry.name),
+    TOOL_NAMES.filter((name) => name !== VIVARI_RUN_COMMAND_TOOL_NAME),
+  );
   disposeBroadcast();
-  assert.deepEqual(broadcastBridge.disposed, [true, true, true, true]);
+  assert.deepEqual(broadcastBridge.disposed, [true, true, true]);
   const wired = makeRegistry();
   const dispose = applyHost(wired, { vivariOrigin: ORIGIN, bridge: makeStubBridge() });
   assert.deepEqual(wired.registered.map((entry) => entry.name), TOOL_NAMES);
@@ -1145,6 +1148,125 @@ test('panel view model degrades to unconfigured and only builds embed URLs when 
   assert.deepEqual(configured, { status: 'configured', embedOrigin: 'https://vivari.example' });
   assert.equal(buildVivariPanelEmbedUrl('https://vivari.example', NONCE), `https://vivari.example/embed/?handshake=${NONCE}`);
   assert.equal(buildVivariPanelEmbedUrl('', NONCE), null);
+});
+
+test('P0-05 & P1-11: BroadcastChannel bridge isolates instances by bridgeInstanceId and omits vivari_run_command by default', async () => {
+  const { apply: applyClient } = await import('../src/client.ts');
+
+  const channels = new Map<
+    string,
+    Set<{
+      onmessage: ((ev: unknown) => void) | null;
+      listeners: Set<(ev: unknown) => void>;
+      addEventListener(type: string, cb: (ev: unknown) => void): void;
+    }>
+  >();
+  class FakeBroadcastChannel {
+    readonly name: string;
+    onmessage: ((ev: unknown) => void) | null = null;
+    readonly listeners = new Set<(ev: unknown) => void>();
+    constructor(name: string) {
+      this.name = name;
+      if (!channels.has(name)) channels.set(name, new Set());
+      channels.get(name)!.add(this);
+    }
+    postMessage(data: unknown): void {
+      for (const peer of channels.get(this.name) ?? []) {
+        if (peer === this) continue;
+        queueMicrotask(() => {
+          peer.onmessage?.({ data });
+          for (const cb of peer.listeners) cb({ data });
+        });
+      }
+    }
+    addEventListener(_type: string, cb: (ev: unknown) => void): void {
+      this.listeners.add(cb);
+    }
+    removeEventListener(_type: string, cb: (ev: unknown) => void): void {
+      this.listeners.delete(cb);
+    }
+    close(): void {
+      channels.get(this.name)?.delete(this);
+    }
+  }
+
+  const prevBc = Reflect.get(globalThis, 'BroadcastChannel');
+  const prevDoc = Reflect.get(globalThis, 'document');
+  Reflect.set(globalThis, 'BroadcastChannel', FakeBroadcastChannel);
+  Reflect.set(globalThis, 'document', undefined);
+
+  const clientCalls: string[] = [];
+  const hostToolsA: VivariDshToolDefinition[] = [];
+  const hostToolsB: VivariDshToolDefinition[] = [];
+
+  try {
+    const disposeHostA = applyHost(
+      { tools: { register: (t) => { hostToolsA.push(t); return () => {}; } } },
+      { vivariOrigin: ORIGIN, bridgeInstanceId: 'tab-A' },
+    );
+    const disposeHostB = applyHost(
+      { tools: { register: (t) => { hostToolsB.push(t); return () => {}; } } },
+      { vivariOrigin: ORIGIN, bridgeInstanceId: 'tab-B' },
+    );
+
+    assert.equal(hostToolsA.some((t) => t.name === VIVARI_RUN_COMMAND_TOOL_NAME), false);
+    assert.equal(hostToolsA.some((t) => t.name === VIVARI_SYNC_WORKSPACE_TOOL_NAME), true);
+
+    const makeClientCtx = () => ({
+      slots: {
+        inject: (_s: string, factory: () => () => void) => factory(),
+        register: () => () => {},
+      },
+    });
+    const disposeClientA = applyClient(makeClientCtx(), { vivariOrigin: ORIGIN, bridgeInstanceId: 'tab-A' });
+    const disposeClientB = applyClient(makeClientCtx(), { vivariOrigin: ORIGIN, bridgeInstanceId: 'tab-B' });
+
+    // Intercept channel for tab-A and tab-B to verify only tab-A receives tab-A's request
+    for (const peer of channels.get('aiapp-vivari-bridge-v1:tab-A') ?? []) {
+      peer.addEventListener('message', (ev: unknown) => {
+        const d = (ev as { data?: { kind?: string; instanceId?: string } }).data;
+        if (d?.kind === 'vivari-rpc-req') clientCalls.push(`A:${d.instanceId ?? ''}`);
+      });
+    }
+    for (const peer of channels.get('aiapp-vivari-bridge-v1:tab-B') ?? []) {
+      peer.addEventListener('message', (ev: unknown) => {
+        const d = (ev as { data?: { kind?: string; instanceId?: string } }).data;
+        if (d?.kind === 'vivari-rpc-req') clientCalls.push(`B:${d.instanceId ?? ''}`);
+      });
+    }
+
+    const [p1, p2] = createLinkedPorts();
+    p2.addEventListener('message', (ev) => {
+      const msg = ev.data as { kind?: string; id?: string; instanceId?: string };
+      if (msg.kind === 'vivari-rpc-req') {
+        p2.postMessage({ kind: 'vivari-rpc-res', instanceId: msg.instanceId, id: msg.id, ok: true, result: ['only-port.ts'] });
+      }
+    });
+    const portTools: VivariDshToolDefinition[] = [];
+    const disposePortHost = applyHost(
+      { tools: { register: (t) => { portTools.push(t); return () => {}; } } },
+      { vivariOrigin: ORIGIN, bridgeInstanceId: 'port-1', bridgePort: p1 },
+    );
+    const syncTool = portTools.find((t) => t.name === VIVARI_SYNC_WORKSPACE_TOOL_NAME)!;
+    const syncRes = await syncTool.execute({ files: [{ path: 'only-port.ts', content: 'ok' }], deletePaths: [] });
+    assert.deepEqual(syncRes, { ok: true, appliedPaths: ['only-port.ts'] });
+
+    // Trigger hostA syncFiles briefly to confirm channel isolation (no cross-delivery to tab-B)
+    const syncA = hostToolsA.find((t) => t.name === VIVARI_SYNC_WORKSPACE_TOOL_NAME)!;
+    void syncA.execute({ files: [{ path: 'a.ts', content: '1' }], deletePaths: [] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(clientCalls.some((c) => c.startsWith('B:')), false);
+    assert.equal(clientCalls.includes('A:tab-A'), true);
+
+    disposePortHost();
+    disposeClientA();
+    disposeClientB();
+    disposeHostA();
+    disposeHostB();
+  } finally {
+    Reflect.set(globalThis, 'BroadcastChannel', prevBc);
+    Reflect.set(globalThis, 'document', prevDoc);
+  }
 });
 
 // ---- package-level hygiene scans ---------------------------------------------------
