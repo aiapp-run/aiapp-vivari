@@ -123,17 +123,27 @@ const EMBED_BRIDGE_GLUE = `(function () {
         var css = inlineCssImports(fileMap.get(resolved), resolved, fileMap, 0, seen);
         return '<style data-vivari-inline-path="' + resolved.replace(/"/g, '&quot;') + '">' + css.replace(/<\\/style/gi, '<\\\\/style') + '</style>';
       });
-      html = html.replace(/<script\\b([^>]*)>\\s*<\\/script>/gi, function (full, attrs) {
+      html = html.replace(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script>/gi, function (full, attrs, inlineBody) {
         var src = readHtmlAttr(attrs, 'src');
-        var resolved = src ? resolveRelativeAsset('index.html', src, fileMap) : null;
-        if (!resolved) return full;
-        var cleanedAttrs = attrs.replace(/\\s+src\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, '');
-        var isModule = /\\btype\\s*=\\s*(?:"module"|'module'|module(?:\\s|$))/i.test(cleanedAttrs);
-        var js = fileMap.get(resolved);
-        if (isModule) {
-          js = bundleModuleScript(js, resolved, fileMap, new Set([resolved]));
+        if (src) {
+          var resolved = resolveRelativeAsset('index.html', src, fileMap);
+          if (!resolved) return full;
+          var cleanedAttrs = attrs.replace(/\\s+src\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, '');
+          var isExternalModule = /\\btype\\s*=\\s*(?:"module"|'module'|module(?:\\s|$))/i.test(cleanedAttrs);
+          var js = fileMap.get(resolved);
+          if (isExternalModule) {
+            js = bundleModuleScript(js, resolved, fileMap, new Set([resolved]));
+          }
+          return '<script' + cleanedAttrs + '>' + js.replace(/<\\/script/gi, '<\\\\/script') + '</scr' + 'ipt>';
         }
-        return '<script' + cleanedAttrs + '>' + js.replace(/<\\/script/gi, '<\\\\/script') + '</scr' + 'ipt>';
+        var isInlineModule = /\\btype\\s*=\\s*(?:"module"|'module'|module(?:\\s|$))/i.test(attrs);
+        if (isInlineModule && inlineBody && /\\S/.test(inlineBody)) {
+          var bundledInline = bundleModuleScript(inlineBody, 'index.html', fileMap, new Set(['index.html']));
+          if (bundledInline !== inlineBody) {
+            return '<script' + attrs + '>' + bundledInline.replace(/<\\/script/gi, '<\\\\/script') + '</scr' + 'ipt>';
+          }
+        }
+        return full;
       });
       return html;
     }

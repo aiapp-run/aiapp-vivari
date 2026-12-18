@@ -1027,6 +1027,7 @@ describe('/embed/bridge.js payload behavior', () => {
         '</head><body>' +
         '<script src="classic.js"></script>' +
         '<script type="module" src="./app.js"></script>' +
+        '<script type="module">import { msg as inlineMsg } from "./dep.js"; window.__inline = inlineMsg;</script>' +
         '</body></html>';
       port.deliver({
         type: 'sync-files',
@@ -1052,6 +1053,7 @@ describe('/embed/bridge.js payload behavior', () => {
       assert.ok(srcdoc.includes('<script type="module">'));
       assert.ok(srcdoc.includes('data:text/javascript;charset=utf-8,'));
       assert.ok(!srcdoc.includes('src="./app.js"'));
+      assert.ok(!srcdoc.includes('from "./dep.js"'));
 
       // Live update on CSS re-sync
       port.deliver({
