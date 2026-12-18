@@ -35,7 +35,6 @@ const EMBED_BRIDGE_GLUE = `(function () {
   function createDefaultEmbedRuntime() {
     var files = new Map();
     var consoleEntries = [];
-    var previewUrl = null;
     var previewRendered = false;
     var previewFrame = null;
     function pushConsole(level, text) {
@@ -51,17 +50,26 @@ const EMBED_BRIDGE_GLUE = `(function () {
     function renderPreviewDom() {
       var entryHtml = files.get('index.html');
       if (typeof entryHtml !== 'string') entryHtml = files.get('/index.html');
+      var hasDoc = typeof document === 'object' && document !== null && typeof document.querySelector === 'function';
       if (typeof entryHtml !== 'string') {
         previewRendered = false;
-        if (previewUrl && typeof URL === 'function' && typeof URL.revokeObjectURL === 'function') {
-          try { URL.revokeObjectURL(previewUrl); } catch (e) {}
+        if (previewFrame) {
+          previewFrame.srcdoc = '';
+          if (typeof previewFrame.remove === 'function') {
+            previewFrame.remove();
+          } else if (previewFrame.parentNode && typeof previewFrame.parentNode.removeChild === 'function') {
+            previewFrame.parentNode.removeChild(previewFrame);
+          }
+          previewFrame = null;
         }
-        previewUrl = null;
+        if (hasDoc) {
+          var idleStatusEl = document.querySelector('[data-vivari-runtime-status]');
+          if (idleStatusEl) idleStatusEl.textContent = 'Runtime status: idle.';
+        }
         return;
       }
-      if (typeof document !== 'object' || document === null || typeof document.querySelector !== 'function') {
+      if (!hasDoc) {
         previewRendered = true;
-        previewUrl = (self.location && self.location.origin ? self.location.origin : '') + '/embed/';
         return;
       }
       var statusEl = document.querySelector('[data-vivari-runtime-status]');
@@ -76,14 +84,7 @@ const EMBED_BRIDGE_GLUE = `(function () {
           mainEl.appendChild(previewFrame);
         }
       }
-      if (previewUrl && typeof URL === 'function' && typeof URL.revokeObjectURL === 'function') {
-        try { URL.revokeObjectURL(previewUrl); } catch (e) {}
-      }
-      previewUrl = null;
-      if (typeof Blob === 'function' && typeof URL === 'function' && typeof URL.createObjectURL === 'function') {
-        previewUrl = URL.createObjectURL(new Blob([entryHtml], { type: 'text/html' }));
-        if (previewFrame) previewFrame.src = previewUrl;
-      } else if (previewFrame) {
+      if (previewFrame) {
         previewFrame.srcdoc = entryHtml;
       }
       previewRendered = true;
@@ -112,7 +113,7 @@ const EMBED_BRIDGE_GLUE = `(function () {
         if (type === 'preview-status') {
           return {
             state: previewRendered ? 'ready' : 'idle',
-            url: previewUrl || ((self.location && self.location.origin ? self.location.origin : '') + '/embed/'),
+            url: previewRendered ? ((self.location && self.location.origin ? self.location.origin : '') + '/embed/') : null,
             message: null,
           };
         }

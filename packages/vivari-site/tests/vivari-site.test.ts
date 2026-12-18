@@ -881,4 +881,107 @@ describe('/embed/bridge.js payload behavior', () => {
       await assert.rejects(stub.__vivariEmbedBridge?.connected);
     }
   });
+
+  it('renders synced index.html via srcdoc and cleans up preview frame on delete', async () => {
+    const statusEl = { textContent: 'Runtime status: idle.' };
+    const consoleEl = { textContent: '' };
+    const createdFrames: Array<{
+      attrs: Record<string, string>;
+      style: { cssText: string };
+      srcdoc: string;
+      removed: boolean;
+      parentNode: { removeChild: (child: unknown) => void } | null;
+      setAttribute: (k: string, v: string) => void;
+      remove: () => void;
+    }> = [];
+    const mainEl = {
+      children: [] as unknown[],
+      appendChild(child: unknown) {
+        this.children.push(child);
+        if (typeof child === 'object' && child !== null) {
+          (child as { parentNode: unknown }).parentNode = this;
+        }
+      },
+      removeChild(child: unknown) {
+        this.children = this.children.filter((c) => c !== child);
+      },
+    };
+    const stubDoc = {
+      querySelector(selector: string) {
+        if (selector === '[data-vivari-runtime-status]') return statusEl;
+        if (selector === '[data-vivari-console]') return consoleEl;
+        if (selector === 'main') return mainEl;
+        return null;
+      },
+      createElement(tag: string) {
+        assert.equal(tag, 'iframe');
+        const frame = {
+          attrs: {} as Record<string, string>,
+          style: { cssText: '' },
+          srcdoc: '',
+          removed: false,
+          parentNode: null as { removeChild: (child: unknown) => void } | null,
+          setAttribute(k: string, v: string) {
+            this.attrs[k] = v;
+          },
+          remove() {
+            this.removed = true;
+            this.parentNode?.removeChild(this);
+          },
+        };
+        createdFrames.push(frame);
+        return frame;
+      },
+    };
+    const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { value: stubDoc, configurable: true, writable: true });
+    try {
+      const stub = createStubSelf(`https://vivari.aiapp.run/embed/?handshake=${NONCE}`);
+      evaluateScript(stub, { protocol: 'vivari-embed/1', allowedParentOrigins: [PARENT_ORIGIN] });
+      await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+      const port = createStubPort();
+      stub.dispatch({ origin: PARENT_ORIGIN, data: {}, ports: [port] });
+      port.deliver({ type: 'ready', protocol: 'vivari-embed/1', nonce: NONCE });
+      await stub.__vivariEmbedBridge?.connected;
+
+      const html = '<!doctype html><html><body><h1>Hello Vivari</h1></body></html>';
+      port.deliver({ type: 'sync-files', requestId: 'sf-1', files: [{ path: 'index.html', content: html }], deletePaths: [] });
+      await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+      assert.equal(createdFrames.length, 1);
+      assert.equal(createdFrames[0]?.attrs['sandbox'], 'allow-scripts');
+      assert.equal(createdFrames[0]?.srcdoc, html);
+      assert.equal(statusEl.textContent, 'Runtime status: preview rendered.');
+
+      port.deliver({ type: 'preview-status', requestId: 'ps-1' });
+      await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+      const readyMsg = port.messages.at(-1) as { ok?: boolean; payload?: { state?: string; url?: string | null; message?: string | null } };
+      assert.deepEqual(readyMsg.payload, {
+        state: 'ready',
+        url: '/embed/',
+        message: null,
+      });
+
+      port.deliver({ type: 'sync-files', requestId: 'sf-2', files: [], deletePaths: ['index.html'] });
+      await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+      assert.equal(createdFrames[0]?.removed, true);
+      assert.equal(createdFrames[0]?.srcdoc, '');
+      assert.equal(mainEl.children.length, 0);
+      assert.equal(statusEl.textContent, 'Runtime status: idle.');
+
+      port.deliver({ type: 'preview-status', requestId: 'ps-2' });
+      await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+      const idleMsg = port.messages.at(-1) as { ok?: boolean; payload?: { state?: string; url?: string | null; message?: string | null } };
+      assert.deepEqual(idleMsg.payload, {
+        state: 'idle',
+        url: null,
+        message: null,
+      });
+    } finally {
+      if (prevDoc) {
+        Object.defineProperty(globalThis, 'document', prevDoc);
+      } else {
+        Reflect.deleteProperty(globalThis, 'document');
+      }
+    }
+  });
 });
