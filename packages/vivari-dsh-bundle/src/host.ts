@@ -15,7 +15,12 @@ import {
 } from './protocol.ts';
 import { registerVivariTools, type VivariDshToolRegistry, type VivariRuntimeBridge } from './tools.ts';
 
-export { createVivariIframeConnection } from './connector.ts';
+import {
+  createVivariIframeConnection,
+  type VivariIframeConnection,
+  type VivariIframeLike,
+} from './connector.ts';
+export { createVivariIframeConnection };
 export { VivariEmbedConnectionError } from './embed-bridge.ts';
 export type { VivariEmbedConnectionErrorCode } from './embed-bridge.ts';
 export type {
@@ -31,6 +36,42 @@ export type {
 } from './connector.ts';
 
 export const inject = ['tools'] as const;
+
+const volatileStringSchema = { type: 'string', meta: { volatile: true } };
+export const Config = Object.assign(
+  (input: unknown): Record<string, unknown> =>
+    input !== null && typeof input === 'object' && !Array.isArray(input)
+      ? { ...input }
+      : {},
+  {
+    type: 'object',
+    meta: {},
+    dict: {
+      vivariOrigin: volatileStringSchema,
+    },
+    '~standard': {
+      version: 1,
+      vendor: 'aiapp',
+      validate(value: unknown) {
+        return {
+          value:
+            value !== null && typeof value === 'object' && !Array.isArray(value)
+              ? { ...value }
+              : {},
+        };
+      },
+    },
+    toJSON() {
+      return {
+        type: 'object',
+        meta: {},
+        dict: {
+          vivariOrigin: volatileStringSchema,
+        },
+      };
+    },
+  },
+);
 
 export interface VivariDshHostContext {
   readonly tools: VivariDshToolRegistry;
@@ -60,7 +101,8 @@ const SAFE_SERVICE_ALIAS_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 // Fail-closed: an empty/invalid origin or a missing bridge registers nothing,
 // so no capability exists against a runtime the bundle cannot talk to.
-export function resolveVivariOrigin(config: VivariDshBundleConfig): VivariOriginResolution {
+export function resolveVivariOrigin(config: VivariDshBundleConfig = {}): VivariOriginResolution {
+  if (config === null || typeof config !== 'object') return { configured: false, reason: 'missing' };
   const raw = config.vivariOrigin;
   if (raw === undefined || raw === null || raw === '') return { configured: false, reason: 'missing' };
   const parsed = parseVivariOrigin(raw);
@@ -202,26 +244,195 @@ const resolveVivariAiappAuth = (ctx: VivariDshHostContext): VivariAiappAuthServi
   return isVivariAiappAuthService(service) ? service : undefined;
 };
 
-export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig): () => void {
-  const origin = resolveVivariOrigin(config);
+const isVivariRuntimeBridge = (value: unknown): value is VivariRuntimeBridge =>
+  typeof value === 'object' &&
+  value !== null &&
+  'syncFiles' in value &&
+  typeof value.syncFiles === 'function' &&
+  'runCommand' in value &&
+  typeof value.runCommand === 'function' &&
+  'previewStatus' in value &&
+  typeof value.previewStatus === 'function' &&
+  'readConsole' in value &&
+  typeof value.readConsole === 'function';
+
+const resolveHostVivariBridge = (ctx: VivariDshHostContext): VivariRuntimeBridge | undefined => {
+  const service: unknown = ctx.get?.('vivariBridge');
+  return isVivariRuntimeBridge(service) ? service : undefined;
+};
+
+interface BrowserIframeElement {
+  src: string;
+  hidden?: boolean;
+  style?: Record<string, string>;
+  readonly contentWindow: { postMessage(message: unknown, targetOrigin: string, transfer: MessagePort[]): void } | null;
+  addEventListener(type: 'load', listener: () => void): void;
+  removeEventListener(type: 'load', listener: () => void): void;
+}
+
+interface BrowserDocumentLike {
+  readonly body?: {
+    appendChild?(node: unknown): void;
+    removeChild?(node: unknown): void;
+  } | null;
+  createElement(tag: string): BrowserIframeElement;
+}
+
+function isBrowserDocumentLike(value: unknown): value is BrowserDocumentLike {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'createElement' in value &&
+    typeof value.createElement === 'function'
+  );
+}
+
+function readBrowserParentOrigin(): string | null {
+  const win: unknown = Reflect.get(globalThis, 'window');
+  if (typeof win !== 'object' || win === null) return null;
+  const loc: unknown = Reflect.get(win, 'location');
+  if (typeof loc !== 'object' || loc === null) return null;
+  const origin: unknown = Reflect.get(loc, 'origin');
+  return typeof origin === 'string' && origin.length > 0 ? origin : null;
+}
+
+function createBrowserIframeVivariBridge(vivariOrigin: string): {
+  readonly bridge: VivariRuntimeBridge;
+  readonly dispose: () => void;
+} | null {
+  const rawDoc: unknown = Reflect.get(globalThis, 'document');
+  const parentOrigin = readBrowserParentOrigin();
+  const messageChannelCtor: unknown = Reflect.get(globalThis, 'MessageChannel');
+  if (!isBrowserDocumentLike(rawDoc) || parentOrigin === null || typeof messageChannelCtor !== 'function') {
+    return null;
+  }
+  const doc = rawDoc;
+
+  let activeConnection: VivariIframeConnection | null = null;
+  let pendingConnection: Promise<VivariIframeConnection> | null = null;
+  let disposed = false;
+
+  const ensureConnected = async (): Promise<VivariIframeConnection> => {
+    if (disposed) {
+      throw new Error('vivari-dsh-bundle: iframe bridge disposed');
+    }
+    if (activeConnection !== null) {
+      await activeConnection.ready;
+      return activeConnection;
+    }
+    if (pendingConnection !== null) {
+      return pendingConnection;
+    }
+    pendingConnection = (async () => {
+      const container = {
+        createIframe() {
+          const el = doc.createElement('iframe');
+          el.hidden = true;
+          if (el.style !== undefined) {
+            el.style.display = 'none';
+            el.style.width = '0px';
+            el.style.height = '0px';
+            el.style.border = '0';
+          }
+          return el;
+        },
+        appendIframe(el: unknown) {
+          doc.body?.appendChild?.(el);
+        },
+        removeIframe(el: VivariIframeLike) {
+          const removable = Reflect.get(el, 'remove');
+          if (typeof removable === 'function') {
+            Reflect.apply(removable, el, []);
+          } else {
+            doc.body?.removeChild?.(el);
+          }
+        },
+      };
+      const result = createVivariIframeConnection({
+        vivariOrigin,
+        allowedParentOrigin: parentOrigin,
+        parentWindow: { location: { origin: parentOrigin } },
+        target: { kind: 'container', container },
+      });
+      if (!result.ok) {
+        throw new Error(`vivari-dsh-bundle: iframe connection failed (${result.reason})`);
+      }
+      activeConnection = result.connection;
+      await result.connection.ready;
+      return result.connection;
+    })();
+    try {
+      return await pendingConnection;
+    } finally {
+      pendingConnection = null;
+    }
+  };
+
+  return {
+    bridge: {
+      async syncFiles(files, deletePaths) {
+        const conn = await ensureConnected();
+        return conn.bridge.syncFiles(files, deletePaths);
+      },
+      async runCommand(command, args, timeoutMs) {
+        const conn = await ensureConnected();
+        return conn.bridge.runCommand(command, args, timeoutMs);
+      },
+      async previewStatus() {
+        const conn = await ensureConnected();
+        return conn.bridge.previewStatus();
+      },
+      async readConsole(limit) {
+        const conn = await ensureConnected();
+        return conn.bridge.readConsole(limit);
+      },
+    },
+    dispose() {
+      disposed = true;
+      activeConnection?.dispose();
+      activeConnection = null;
+    },
+  };
+}
+
+export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig = {}): () => void {
+  const cfg: VivariDshBundleConfig = config !== null && typeof config === 'object' ? config : {};
+  const origin = resolveVivariOrigin(cfg);
   if (!origin.configured) return noopDisposer;
 
-  if (config.bridge !== undefined) {
-    return registerVivariTools(ctx, config.bridge);
+  if (cfg.bridge !== undefined) {
+    return registerVivariTools(ctx, cfg.bridge);
   }
 
-  const parsedServiceOrigin = parseVivariOrigin(config.serviceOrigin);
+  const hostBridge = resolveHostVivariBridge(ctx);
+  if (hostBridge !== undefined) {
+    return registerVivariTools(ctx, hostBridge);
+  }
+
+  if (cfg.serviceOrigin === undefined || cfg.serviceOrigin === null || cfg.serviceOrigin === '') {
+    const iframeBridge = createBrowserIframeVivariBridge(origin.origin);
+    if (iframeBridge !== null) {
+      const disposeTools = registerVivariTools(ctx, iframeBridge.bridge);
+      return () => {
+        disposeTools();
+        iframeBridge.dispose();
+      };
+    }
+    return noopDisposer;
+  }
+
+  const parsedServiceOrigin = parseVivariOrigin(cfg.serviceOrigin);
   if (!parsedServiceOrigin.ok) return noopDisposer;
 
-  const alias = normalizeServiceAlias(config.serviceAlias);
+  const alias = normalizeServiceAlias(cfg.serviceAlias);
   if (alias === null) return noopDisposer;
 
   const bridge = createRemoteVivariBridge({
     serviceOrigin: parsedServiceOrigin.value,
     serviceAlias: alias,
     resolveAiappAuth: () => resolveVivariAiappAuth(ctx),
-    ...(typeof config.bearerToken === 'string' && config.bearerToken.length > 0
-      ? { bearerToken: config.bearerToken }
+    ...(typeof cfg.bearerToken === 'string' && cfg.bearerToken.length > 0
+      ? { bearerToken: cfg.bearerToken }
       : {}),
   });
   return registerVivariTools(ctx, bridge);
