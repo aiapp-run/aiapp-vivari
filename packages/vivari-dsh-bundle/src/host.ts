@@ -37,7 +37,13 @@ export type {
 
 export const inject = ['tools'] as const;
 
-const volatileStringSchema = { type: 'string', meta: { volatile: true } };
+const volatileStringSchema = {
+  type: 'string',
+  meta: { volatile: true },
+  toJSON() {
+    return { type: 'string', meta: { volatile: true } };
+  },
+};
 export const Config = Object.assign(
   (input: unknown): Record<string, unknown> =>
     input !== null && typeof input === 'object' && !Array.isArray(input)
