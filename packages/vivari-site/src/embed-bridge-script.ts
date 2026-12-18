@@ -97,13 +97,13 @@ const EMBED_BRIDGE_GLUE = `(function () {
       });
     }
     function bundleModuleScript(jsText, jsPath, fileMap, seen) {
-      return jsText.replace(/(\\b(?:import|export)\\b[\\s\\S]*?\\bfrom\\s*|\\bimport\\s*)(['"])([^'"]+)\\2/g, function (full, prefix, quote, ref) {
+      return jsText.replace(/(^|[;{}\\r\\n]\\s*)((?:import|export)\\s+[\\w*\\s{},$]+?\\s+from\\s+|import\\s+)(['"])([^'"]+)\\3/gm, function (full, lead, prefix, quote, ref) {
         var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
         if (!resolved || seen.has(resolved)) return full;
         var nextSeen = new Set(seen);
         nextSeen.add(resolved);
         var bundledDep = bundleModuleScript(fileMap.get(resolved), resolved, fileMap, nextSeen);
-        return prefix + quote + 'data:text/javascript;charset=utf-8,' + encodeURIComponent(bundledDep) + quote;
+        return lead + prefix + quote + 'data:text/javascript;charset=utf-8,' + encodeURIComponent(bundledDep) + quote;
       });
     }
     function readHtmlAttr(attrs, name) {
