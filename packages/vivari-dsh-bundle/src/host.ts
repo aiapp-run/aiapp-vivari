@@ -488,7 +488,7 @@ function createBroadcastChannelVivariBridge(vivariOrigin: string): {
         pending.delete(id);
         reject(new Error('vivari-dsh-bundle: client iframe bridge timeout'));
       }, VIVARI_BROADCAST_TIMEOUT_MS);
-      if (typeof Reflect.get(timer, 'unref') === 'function') {
+      if (typeof timer === 'object' && timer !== null && typeof Reflect.get(timer, 'unref') === 'function') {
         Reflect.apply(Reflect.get(timer, 'unref') as () => void, timer, []);
       }
       pending.set(id, { resolve, reject, timer });
