@@ -401,6 +401,157 @@ function createBrowserIframeVivariBridge(vivariOrigin: string): {
   };
 }
 
+const VIVARI_BROADCAST_CHANNEL_NAME = 'aiapp-vivari-bridge-v1';
+const VIVARI_BROADCAST_TIMEOUT_MS = 15_000;
+
+interface BroadcastChannelLike {
+  postMessage(message: unknown): void;
+  close(): void;
+  addEventListener?(type: string, listener: (event: unknown) => void): void;
+  removeEventListener?(type: string, listener: (event: unknown) => void): void;
+  onmessage: ((event: unknown) => void) | null;
+}
+
+function openVivariBroadcastChannel(name: string): BroadcastChannelLike | null {
+  const ctor: unknown = Reflect.get(globalThis, 'BroadcastChannel');
+  if (typeof ctor !== 'function') return null;
+  try {
+    const channel: unknown = Reflect.construct(ctor, [name]);
+    if (
+      typeof channel === 'object' &&
+      channel !== null &&
+      typeof Reflect.get(channel, 'postMessage') === 'function' &&
+      typeof Reflect.get(channel, 'close') === 'function'
+    ) {
+      const unref: unknown = Reflect.get(channel, 'unref');
+      if (typeof unref === 'function') {
+        Reflect.apply(unref, channel, []);
+      }
+      return channel as BroadcastChannelLike;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function createBroadcastChannelVivariBridge(vivariOrigin: string): {
+  readonly bridge: VivariRuntimeBridge;
+  readonly dispose: () => void;
+} | null {
+  const channel = openVivariBroadcastChannel(VIVARI_BROADCAST_CHANNEL_NAME);
+  if (channel === null) return null;
+
+  let disposed = false;
+  let seq = 0;
+  const pending = new Map<
+    string,
+    {
+      readonly resolve: (value: unknown) => void;
+      readonly reject: (reason: Error) => void;
+      readonly timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  const onMessage = (event: unknown) => {
+    const data: unknown = typeof event === 'object' && event !== null ? Reflect.get(event, 'data') : undefined;
+    if (!isPlainRecord(data)) return;
+    if (Reflect.get(data, 'kind') !== 'vivari-rpc-res') return;
+    const id: unknown = Reflect.get(data, 'id');
+    if (typeof id !== 'string') return;
+    const entry = pending.get(id);
+    if (entry === undefined) return;
+    pending.delete(id);
+    clearTimeout(entry.timer);
+    if (Reflect.get(data, 'ok') === true) {
+      entry.resolve(Reflect.get(data, 'result'));
+    } else {
+      const errMsg: unknown = Reflect.get(data, 'error');
+      entry.reject(new Error(typeof errMsg === 'string' && errMsg.length > 0 ? errMsg : 'vivari_bridge_error'));
+    }
+  };
+
+  if (typeof channel.addEventListener === 'function') {
+    channel.addEventListener('message', onMessage);
+  } else {
+    channel.onmessage = onMessage;
+  }
+
+  const callOp = (op: 'syncFiles' | 'runCommand' | 'previewStatus' | 'readConsole', payload: Record<string, unknown>): Promise<unknown> => {
+    if (disposed) {
+      return Promise.reject(new Error('vivari-dsh-bundle: broadcast bridge disposed'));
+    }
+    seq += 1;
+    const id = `viv_${String(Date.now())}_${String(seq)}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('vivari-dsh-bundle: client iframe bridge timeout'));
+      }, VIVARI_BROADCAST_TIMEOUT_MS);
+      if (typeof Reflect.get(timer, 'unref') === 'function') {
+        Reflect.apply(Reflect.get(timer, 'unref') as () => void, timer, []);
+      }
+      pending.set(id, { resolve, reject, timer });
+      channel.postMessage({
+        kind: 'vivari-rpc-req',
+        id,
+        vivariOrigin,
+        op,
+        payload,
+      });
+    });
+  };
+
+  return {
+    bridge: {
+      async syncFiles(files, deletePaths) {
+        const res = await callOp('syncFiles', { files, deletePaths });
+        return Array.isArray(res) ? res.filter((v): v is string => typeof v === 'string') : [];
+      },
+      async runCommand(command, args, timeoutMs) {
+        const res = await callOp('runCommand', { command, args, timeoutMs });
+        const parsed = parseRunCommandResult(res);
+        if (!parsed.ok) {
+          throw new Error(`vivari-dsh-bundle: invalid runCommand result (${parsed.reason})`);
+        }
+        return parsed.value;
+      },
+      async previewStatus() {
+        const res = await callOp('previewStatus', {});
+        const parsed = parsePreviewStatus(res);
+        if (!parsed.ok) {
+          throw new Error(`vivari-dsh-bundle: invalid previewStatus result (${parsed.reason})`);
+        }
+        return parsed.value;
+      },
+      async readConsole(limit) {
+        const effectiveLimit = limit ?? DEFAULT_CONSOLE_LIMIT;
+        const res = await callOp('readConsole', { limit: effectiveLimit });
+        const parsed = parseConsoleEntries(res, effectiveLimit);
+        if (!parsed.ok) {
+          throw new Error(`vivari-dsh-bundle: invalid readConsole result (${parsed.reason})`);
+        }
+        return parsed.value;
+      },
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const [id, entry] of pending) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error('vivari-dsh-bundle: broadcast bridge disposed'));
+        pending.delete(id);
+      }
+      if (typeof channel.removeEventListener === 'function') {
+        channel.removeEventListener('message', onMessage);
+      } else {
+        channel.onmessage = null;
+      }
+      channel.close();
+    },
+  };
+}
+
 export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig = {}): () => void {
   const cfg: VivariDshBundleConfig = config !== null && typeof config === 'object' ? config : {};
   const origin = resolveVivariOrigin(cfg);
@@ -422,6 +573,14 @@ export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig =
       return () => {
         disposeTools();
         iframeBridge.dispose();
+      };
+    }
+    const channelBridge = createBroadcastChannelVivariBridge(origin.origin);
+    if (channelBridge !== null) {
+      const disposeTools = registerVivariTools(ctx, channelBridge.bridge);
+      return () => {
+        disposeTools();
+        channelBridge.dispose();
       };
     }
     return noopDisposer;

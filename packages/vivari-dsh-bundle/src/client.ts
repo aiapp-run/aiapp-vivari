@@ -1,4 +1,13 @@
 import {
+  createVivariIframeConnection,
+  type VivariIframeConnection,
+  type VivariIframeLike,
+} from './connector.ts';
+import {
+  isPlainRecord,
+  type VivariSyncFileEntry,
+} from './protocol.ts';
+import {
   buildVivariPanelEmbedUrl,
   buildVivariPanelViewModel,
   registerVivariPanelSlots,
@@ -143,10 +152,179 @@ export function apply(ctx: unknown, config?: unknown): () => void {
     { SidebarCell, MainPanel },
   );
 
+  let activeConnection: VivariIframeConnection | null = null;
+  let pendingConnection: Promise<VivariIframeConnection> | null = null;
+  let rpcDisposed = false;
+
+  const ensureClientBridge = async (): Promise<VivariIframeConnection> => {
+    if (rpcDisposed) {
+      throw new Error('vivari-dsh-bundle: client disposed');
+    }
+    if (activeConnection !== null) {
+      await activeConnection.ready;
+      return activeConnection;
+    }
+    if (pendingConnection !== null) {
+      return pendingConnection;
+    }
+    pendingConnection = (async () => {
+      const rawDoc: unknown = Reflect.get(globalThis, 'document');
+      const rawLoc: unknown = Reflect.get(globalThis, 'location');
+      const parentOrigin =
+        typeof rawLoc === 'object' && rawLoc !== null && typeof Reflect.get(rawLoc, 'origin') === 'string'
+          ? String(Reflect.get(rawLoc, 'origin'))
+          : '';
+      if (typeof rawDoc !== 'object' || rawDoc === null || parentOrigin.length === 0) {
+        throw new Error('vivari-dsh-bundle: browser document unavailable');
+      }
+      const createElement: unknown = Reflect.get(rawDoc, 'createElement');
+      const body: unknown = Reflect.get(rawDoc, 'body');
+      if (typeof createElement !== 'function') {
+        throw new Error('vivari-dsh-bundle: document.createElement unavailable');
+      }
+      const container = {
+        createIframe(): VivariIframeLike {
+          const el: unknown = Reflect.apply(createElement, rawDoc, ['iframe']);
+          if (typeof el !== 'object' || el === null) {
+            throw new Error('vivari-dsh-bundle: failed to create iframe');
+          }
+          Reflect.set(el, 'hidden', true);
+          const style: unknown = Reflect.get(el, 'style');
+          if (typeof style === 'object' && style !== null) {
+            Reflect.set(style, 'display', 'none');
+            Reflect.set(style, 'width', '0px');
+            Reflect.set(style, 'height', '0px');
+            Reflect.set(style, 'border', '0');
+          }
+          return el as VivariIframeLike;
+        },
+        appendIframe(el: unknown) {
+          const appendChild: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, 'appendChild') : undefined;
+          if (typeof appendChild === 'function') {
+            Reflect.apply(appendChild, body, [el]);
+          }
+        },
+        removeIframe(el: VivariIframeLike) {
+          const remove: unknown = Reflect.get(el, 'remove');
+          if (typeof remove === 'function') {
+            Reflect.apply(remove, el, []);
+          }
+        },
+      };
+      const connRes = createVivariIframeConnection({
+        vivariOrigin: model.embedOrigin,
+        allowedParentOrigin: parentOrigin,
+        parentWindow: { location: { origin: parentOrigin } },
+        target: { kind: 'container', container },
+      });
+      if (!connRes.ok) {
+        throw new Error(`vivari-dsh-bundle: iframe connection failed (${connRes.reason})`);
+      }
+      activeConnection = connRes.connection;
+      await connRes.connection.ready;
+      return connRes.connection;
+    })();
+    try {
+      return await pendingConnection;
+    } finally {
+      pendingConnection = null;
+    }
+  };
+
+  const bcCtor: unknown = Reflect.get(globalThis, 'BroadcastChannel');
+  if (typeof bcCtor === 'function') {
+    try {
+      const channel: unknown = Reflect.construct(bcCtor, ['aiapp-vivari-bridge-v1']);
+      if (
+        typeof channel === 'object' &&
+        channel !== null &&
+        typeof Reflect.get(channel, 'postMessage') === 'function' &&
+        typeof Reflect.get(channel, 'close') === 'function'
+      ) {
+        const postMessage = Reflect.get(channel, 'postMessage') as (msg: unknown) => void;
+        const closeChannel = Reflect.get(channel, 'close') as () => void;
+        const unrefChannel: unknown = Reflect.get(channel, 'unref');
+        if (typeof unrefChannel === 'function') {
+          Reflect.apply(unrefChannel, channel, []);
+        }
+        const onMessage = (event: unknown) => {
+          const data: unknown = typeof event === 'object' && event !== null ? Reflect.get(event, 'data') : undefined;
+          if (!isPlainRecord(data)) return;
+          if (Reflect.get(data, 'kind') !== 'vivari-rpc-req') return;
+          if (Reflect.get(data, 'vivariOrigin') !== model.embedOrigin) return;
+          const id: unknown = Reflect.get(data, 'id');
+          const op: unknown = Reflect.get(data, 'op');
+          const payload: unknown = Reflect.get(data, 'payload');
+          if (typeof id !== 'string' || typeof op !== 'string') return;
+          const reqPayload = isPlainRecord(payload) ? payload : {};
+          void (async () => {
+            try {
+              const conn = await ensureClientBridge();
+              let result: unknown;
+              if (op === 'syncFiles') {
+                const filesRaw: unknown = Reflect.get(reqPayload, 'files');
+                const files: VivariSyncFileEntry[] = Array.isArray(filesRaw) ? (filesRaw as VivariSyncFileEntry[]) : [];
+                const deleteRaw: unknown = Reflect.get(reqPayload, 'deletePaths');
+                const deletePaths = Array.isArray(deleteRaw) ? deleteRaw.filter((v): v is string => typeof v === 'string') : [];
+                result = await conn.bridge.syncFiles(files, deletePaths);
+              } else if (op === 'runCommand') {
+                const command: unknown = Reflect.get(reqPayload, 'command');
+                const argsRaw: unknown = Reflect.get(reqPayload, 'args');
+                const timeoutRaw: unknown = Reflect.get(reqPayload, 'timeoutMs');
+                result = await conn.bridge.runCommand(
+                  typeof command === 'string' ? command : '',
+                  Array.isArray(argsRaw) ? argsRaw.filter((v): v is string => typeof v === 'string') : [],
+                  typeof timeoutRaw === 'number' ? timeoutRaw : 10_000,
+                );
+              } else if (op === 'previewStatus') {
+                result = await conn.bridge.previewStatus();
+              } else if (op === 'readConsole') {
+                const limitRaw: unknown = Reflect.get(reqPayload, 'limit');
+                result = await conn.bridge.readConsole(typeof limitRaw === 'number' ? limitRaw : undefined);
+              } else {
+                throw new Error('vivari-dsh-bundle: unsupported rpc op');
+              }
+              Reflect.apply(postMessage, channel, [{ kind: 'vivari-rpc-res', id, ok: true, result }]);
+            } catch (err) {
+              Reflect.apply(postMessage, channel, [
+                {
+                  kind: 'vivari-rpc-res',
+                  id,
+                  ok: false,
+                  error: err instanceof Error ? err.message : 'vivari_client_bridge_error',
+                },
+              ]);
+            }
+          })();
+        };
+        const addListener: unknown = Reflect.get(channel, 'addEventListener');
+        if (typeof addListener === 'function') {
+          Reflect.apply(addListener, channel, ['message', onMessage]);
+        } else {
+          Reflect.set(channel, 'onmessage', onMessage);
+        }
+        localDisposers.push(() => {
+          const removeListener: unknown = Reflect.get(channel, 'removeEventListener');
+          if (typeof removeListener === 'function') {
+            Reflect.apply(removeListener, channel, ['message', onMessage]);
+          } else {
+            Reflect.set(channel, 'onmessage', null);
+          }
+          Reflect.apply(closeChannel, channel, []);
+        });
+      }
+    } catch {
+      // BroadcastChannel unavailable in restricted browser context.
+    }
+  }
+
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
+    rpcDisposed = true;
+    activeConnection?.dispose();
+    activeConnection = null;
     for (let i = localDisposers.length - 1; i >= 0; i -= 1) {
       localDisposers[i]?.();
     }

@@ -722,9 +722,11 @@ test('host apply registers nothing until an origin and a bridge both exist', () 
   const invalid = makeRegistry();
   applyHost(invalid, { vivariOrigin: 'http://vivari.example' });
   assert.equal(invalid.registered.length, 0);
-  const noBridge = makeRegistry();
-  applyHost(noBridge, { vivariOrigin: ORIGIN });
-  assert.equal(noBridge.registered.length, 0);
+  const broadcastBridge = makeRegistry();
+  const disposeBroadcast = applyHost(broadcastBridge, { vivariOrigin: ORIGIN });
+  assert.deepEqual(broadcastBridge.registered.map((entry) => entry.name), TOOL_NAMES);
+  disposeBroadcast();
+  assert.deepEqual(broadcastBridge.disposed, [true, true, true, true]);
   const wired = makeRegistry();
   const dispose = applyHost(wired, { vivariOrigin: ORIGIN, bridge: makeStubBridge() });
   assert.deepEqual(wired.registered.map((entry) => entry.name), TOOL_NAMES);
