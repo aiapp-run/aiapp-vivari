@@ -140,3 +140,34 @@ test('emitted .js is runtime-clean: zero node:* imports, zero .ts specifiers, dy
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('on-disk lib/ (when present) matches the fresh reproducible build of src/', () => {
+  const diskLibDir = join(PKG_DIR, 'lib');
+  if (!existsSync(diskLibDir)) {
+    return;
+  }
+  const scratch = mkdtempSync(join(tmpdir(), 'vivari-bundle-repro-disk-'));
+  try {
+    const outDir = join(scratch, 'lib');
+    const result = buildTo(outDir);
+    assert.equal(result.status, 0, `tsc build failed:\n${result.output}`);
+    const diskFiles = listRelativeFiles(diskLibDir);
+    const freshFiles = listRelativeFiles(outDir);
+    assert.deepEqual(
+      diskFiles,
+      freshFiles,
+      "packages/vivari-dsh-bundle/lib is stale (file list mismatch); run 'pnpm run build' to refresh",
+    );
+    for (const rel of freshFiles) {
+      const diskBytes = readFileSync(join(diskLibDir, rel));
+      const freshBytes = readFileSync(join(outDir, rel));
+      assert.equal(
+        Buffer.compare(diskBytes, freshBytes),
+        0,
+        `packages/vivari-dsh-bundle/lib is stale (${rel} differs); run 'pnpm run build' to refresh`,
+      );
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
