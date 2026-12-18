@@ -96,14 +96,28 @@ const EMBED_BRIDGE_GLUE = `(function () {
         return inlineCssImports(fileMap.get(resolved), resolved, fileMap, depth + 1, nextSeen);
       });
     }
-    function bundleModuleScript(jsText, jsPath, fileMap, seen) {
-      return jsText.replace(/(^|[;{}\\r\\n]\\s*)((?:import|export)\\s+[\\w*\\s{},$]+?\\s+from\\s+|import\\s+)(['"])([^'"]+)\\3/gm, function (full, lead, prefix, quote, ref) {
+    function bundleModuleScript(jsText, jsPath, fileMap, visiting, memo) {
+      function toModuleDataUrl(resolved) {
+        if (memo.has(resolved)) return memo.get(resolved);
+        if (visiting.has(resolved)) {
+          return 'data:text/javascript;charset=utf-8,' + encodeURIComponent('throw new Error("Circular ES module import in Vivari preview: ' + jsPath + ' -> ' + resolved + '");').replace(/'/g, '%27');
+        }
+        var nextVisiting = new Set(visiting);
+        nextVisiting.add(resolved);
+        var bundledDep = bundleModuleScript(fileMap.get(resolved), resolved, fileMap, nextVisiting, memo);
+        var dataUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(bundledDep).replace(/'/g, '%27');
+        memo.set(resolved, dataUrl);
+        return dataUrl;
+      }
+      var rewritten = jsText.replace(/(^|[;{}\\r\\n]\\s*)((?:import|export)\\s+[\\w*\\s{},$]+?\\s+from\\s+|import\\s+)(['"])([^'"]+)\\3/gm, function (full, lead, prefix, quote, ref) {
         var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
-        if (!resolved || seen.has(resolved)) return full;
-        var nextSeen = new Set(seen);
-        nextSeen.add(resolved);
-        var bundledDep = bundleModuleScript(fileMap.get(resolved), resolved, fileMap, nextSeen);
-        return lead + prefix + quote + 'data:text/javascript;charset=utf-8,' + encodeURIComponent(bundledDep).replace(/'/g, '%27') + quote;
+        if (!resolved) return full;
+        return lead + prefix + quote + toModuleDataUrl(resolved) + quote;
+      });
+      return rewritten.replace(/\\bimport\\s*\\(\\s*(['"])([^'"]+)\\1\\s*\\)/gm, function (full, quote, ref) {
+        var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
+        if (!resolved) return full;
+        return 'import(' + quote + toModuleDataUrl(resolved) + quote + ')';
       });
     }
     function readHtmlAttr(attrs, name) {
@@ -113,6 +127,7 @@ const EMBED_BRIDGE_GLUE = `(function () {
     }
     function composeSrcdocHtml(entryHtml) {
       var fileMap = buildNormalizedFileMap();
+      var moduleMemo = new Map();
       var html = entryHtml.replace(/<link\\b([^>]*)>/gi, function (full, attrs) {
         var rel = readHtmlAttr(attrs, 'rel');
         if (!rel || !/\\bstylesheet\\b/i.test(rel)) return full;
@@ -132,13 +147,13 @@ const EMBED_BRIDGE_GLUE = `(function () {
           var isExternalModule = /\\btype\\s*=\\s*(?:"module"|'module'|module(?:\\s|$))/i.test(cleanedAttrs);
           var js = fileMap.get(resolved);
           if (isExternalModule) {
-            js = bundleModuleScript(js, resolved, fileMap, new Set([resolved]));
+            js = bundleModuleScript(js, resolved, fileMap, new Set([resolved]), moduleMemo);
           }
           return '<script' + cleanedAttrs + '>' + js.replace(/<\\/script/gi, '<\\\\/script') + '</scr' + 'ipt>';
         }
         var isInlineModule = /\\btype\\s*=\\s*(?:"module"|'module'|module(?:\\s|$))/i.test(attrs);
         if (isInlineModule && inlineBody && /\\S/.test(inlineBody)) {
-          var bundledInline = bundleModuleScript(inlineBody, 'index.html', fileMap, new Set(['index.html']));
+          var bundledInline = bundleModuleScript(inlineBody, 'index.html', fileMap, new Set(['index.html']), moduleMemo);
           if (bundledInline !== inlineBody) {
             return '<script' + attrs + '>' + bundledInline.replace(/<\\/script/gi, '<\\\\/script') + '</scr' + 'ipt>';
           }
