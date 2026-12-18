@@ -87,6 +87,40 @@ function readDomonVivariOriginMeta(): unknown {
   return undefined;
 }
 
+function readDshTabInstanceId(): string | undefined {
+  const windows: unknown[] = [globalThis];
+  try {
+    const parentWin: unknown = Reflect.get(globalThis, 'parent');
+    if (typeof parentWin === 'object' && parentWin !== null) {
+      windows.push(parentWin);
+    }
+  } catch {
+    // Cross-origin parent access is not readable.
+  }
+  try {
+    const topWin: unknown = Reflect.get(globalThis, 'top');
+    if (typeof topWin === 'object' && topWin !== null) {
+      windows.push(topWin);
+    }
+  } catch {
+    // Cross-origin top access is not readable.
+  }
+  for (const win of windows) {
+    try {
+      const candidate: unknown = Reflect.get(win as object, '__AIAPP_DSH_TAB_INSTANCE_ID__');
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (/^[A-Za-z0-9._-]{1,64}$/.test(trimmed)) {
+          return trimmed;
+        }
+      }
+    } catch {
+      // Cross-origin property access is not readable.
+    }
+  }
+  return undefined;
+}
+
 function unwrapSyncedConfigValue(value: unknown): unknown {
   if (typeof value === 'object' && value !== null) {
     const getFn: unknown = Reflect.get(value, 'get');
@@ -233,7 +267,8 @@ export function apply(ctx: unknown, config?: unknown): () => void {
 
   const rawInstanceId =
     unwrapSyncedConfigValue(Reflect.get(cfg, 'bridgeInstanceId')) ??
-    readMetaFromDocument(Reflect.get(globalThis, 'document'), 'domon-vivari-bridge-instance');
+    readMetaFromDocument(Reflect.get(globalThis, 'document'), 'domon-vivari-bridge-instance') ??
+    readDshTabInstanceId();
   const instanceId =
     typeof rawInstanceId === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(rawInstanceId.trim())
       ? rawInstanceId.trim()

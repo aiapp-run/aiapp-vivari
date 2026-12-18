@@ -623,6 +623,13 @@ function createBroadcastChannelVivariBridge(
   });
 }
 
+function resolveDshWorkerTabInstanceId(): string | null {
+  const workerName: unknown = Reflect.get(globalThis, 'name');
+  if (typeof workerName !== 'string') return null;
+  const match = /^dsh-host:([A-Za-z0-9._-]{1,64})$/.exec(workerName.trim());
+  return match?.[1] ?? null;
+}
+
 export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig = {}): () => void {
   const cfg: VivariDshBundleConfig = config !== null && typeof config === 'object' ? config : {};
   const origin = resolveVivariOrigin(cfg);
@@ -642,6 +649,7 @@ export function apply(ctx: VivariDshHostContext, config: VivariDshBundleConfig =
   const instanceId =
     normalizeBridgeInstanceId(cfg.bridgeInstanceId) ??
     normalizeBridgeInstanceId(ctx.get?.('vivariBridgeInstanceId')) ??
+    resolveDshWorkerTabInstanceId() ??
     createHandshakeNonce();
 
   if (isMessagePortLike(rawPort)) {

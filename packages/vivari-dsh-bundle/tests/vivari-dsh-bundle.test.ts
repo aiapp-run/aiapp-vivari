@@ -15,7 +15,12 @@ import {
   parseToolResponse,
   parseVivariOrigin,
 } from '../src/boundary.ts';
-import { buildEmbedUrl, createEmbedRuntimeBridge, verifyEmbedHandshake } from '../src/client.ts';
+import {
+  apply as applyClient,
+  buildEmbedUrl,
+  createEmbedRuntimeBridge,
+  verifyEmbedHandshake,
+} from '../src/client.ts';
 import {
   resolveVivariOrigin,
   apply as applyHost,
@@ -1266,6 +1271,116 @@ test('P0-05 & P1-11: BroadcastChannel bridge isolates instances by bridgeInstanc
   } finally {
     Reflect.set(globalThis, 'BroadcastChannel', prevBc);
     Reflect.set(globalThis, 'document', prevDoc);
+  }
+});
+
+test('host and client pair automatically via dsh-host:<tabId> worker name and __AIAPP_DSH_TAB_INSTANCE_ID__', async () => {
+  const channels = new Map<string, Set<FakeBc>>();
+  class FakeBc {
+    readonly name: string;
+    readonly listeners = new Set<(ev: unknown) => void>();
+    constructor(name: string) {
+      this.name = name;
+      let set = channels.get(name);
+      if (!set) {
+        set = new Set();
+        channels.set(name, set);
+      }
+      set.add(this);
+    }
+    postMessage(data: unknown): void {
+      for (const peer of channels.get(this.name) ?? []) {
+        if (peer === this) continue;
+        for (const cb of peer.listeners) cb({ data });
+      }
+    }
+    addEventListener(_type: string, cb: (ev: unknown) => void): void {
+      this.listeners.add(cb);
+    }
+    removeEventListener(_type: string, cb: (ev: unknown) => void): void {
+      this.listeners.delete(cb);
+    }
+    close(): void {
+      channels.get(this.name)?.delete(this);
+    }
+  }
+
+  const prevBc = Reflect.get(globalThis, 'BroadcastChannel');
+  const prevDoc = Reflect.get(globalThis, 'document');
+  const prevName = Object.getOwnPropertyDescriptor(globalThis, 'name');
+  const prevTabId = Object.getOwnPropertyDescriptor(globalThis, '__AIAPP_DSH_TAB_INSTANCE_ID__');
+
+  Reflect.set(globalThis, 'BroadcastChannel', FakeBc);
+  Reflect.set(globalThis, 'document', undefined);
+
+  const tab1Requests: string[] = [];
+  const tab2Requests: string[] = [];
+
+  try {
+    Reflect.set(globalThis, 'name', 'dsh-host:tab-1');
+    const hostTools1: VivariDshToolDefinition[] = [];
+    const disposeHost1 = applyHost(
+      { tools: { register: (t) => { hostTools1.push(t); return () => {}; } } },
+      { vivariOrigin: ORIGIN },
+    );
+
+    Reflect.set(globalThis, 'name', 'dsh-host:tab-2');
+    const hostTools2: VivariDshToolDefinition[] = [];
+    const disposeHost2 = applyHost(
+      { tools: { register: (t) => { hostTools2.push(t); return () => {}; } } },
+      { vivariOrigin: ORIGIN },
+    );
+
+    const makeClientCtx = () => ({
+      slots: {
+        inject: (_s: string, factory: () => () => void) => factory(),
+        register: () => () => {},
+      },
+    });
+
+    Reflect.set(globalThis, '__AIAPP_DSH_TAB_INSTANCE_ID__', 'tab-1');
+    const disposeClient1 = applyClient(makeClientCtx(), { vivariOrigin: ORIGIN });
+
+    Reflect.set(globalThis, '__AIAPP_DSH_TAB_INSTANCE_ID__', 'tab-2');
+    const disposeClient2 = applyClient(makeClientCtx(), { vivariOrigin: ORIGIN });
+
+    for (const peer of channels.get('aiapp-vivari-bridge-v1:tab-1') ?? []) {
+      peer.addEventListener('message', (ev: unknown) => {
+        const d = (ev as { data?: { kind?: string; instanceId?: string } }).data;
+        if (d?.kind === 'vivari-rpc-req') tab1Requests.push(d.instanceId ?? '');
+      });
+    }
+    for (const peer of channels.get('aiapp-vivari-bridge-v1:tab-2') ?? []) {
+      peer.addEventListener('message', (ev: unknown) => {
+        const d = (ev as { data?: { kind?: string; instanceId?: string } }).data;
+        if (d?.kind === 'vivari-rpc-req') tab2Requests.push(d.instanceId ?? '');
+      });
+    }
+
+    const sync1 = hostTools1.find((t) => t.name === VIVARI_SYNC_WORKSPACE_TOOL_NAME)!;
+    void sync1.execute({ files: [{ path: 'hello.html', content: 'hi' }], deletePaths: [] });
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.deepEqual(tab1Requests, ['tab-1']);
+    assert.deepEqual(tab2Requests, []);
+
+    disposeClient1();
+    disposeClient2();
+    disposeHost1();
+    disposeHost2();
+  } finally {
+    Reflect.set(globalThis, 'BroadcastChannel', prevBc);
+    Reflect.set(globalThis, 'document', prevDoc);
+    if (prevName) {
+      Object.defineProperty(globalThis, 'name', prevName);
+    } else {
+      Reflect.deleteProperty(globalThis, 'name');
+    }
+    if (prevTabId) {
+      Object.defineProperty(globalThis, '__AIAPP_DSH_TAB_INSTANCE_ID__', prevTabId);
+    } else {
+      Reflect.deleteProperty(globalThis, '__AIAPP_DSH_TAB_INSTANCE_ID__');
+    }
   }
 });
 
