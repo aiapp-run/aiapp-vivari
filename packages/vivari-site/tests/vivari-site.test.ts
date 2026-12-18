@@ -1037,8 +1037,9 @@ describe('/embed/bridge.js payload behavior', () => {
           { path: 'styles/main.css', content: '@import "./tokens.css";\nbody { color: red; }' },
           { path: 'styles/tokens.css', content: ':root { --x: "</style>"; }' },
           { path: 'classic.js', content: 'window.__x = "</script>";' },
-          { path: 'app.js', content: "import { msg } from './dep.js';\nexport const note = \"from './dep.js'\";\nconsole.log(msg, note);" },
+          { path: 'app.js', content: "import { msg } from './dep.js';\nimport single from './single.js';\nexport const note = \"from './dep.js'\";\nconsole.log(msg, single, note);" },
           { path: 'dep.js', content: "export const msg = 'hi';" },
+          { path: 'single.js', content: "export default 'Hello';" },
         ],
         deletePaths: [],
       });
@@ -1055,6 +1056,8 @@ describe('/embed/bridge.js payload behavior', () => {
       assert.ok(!srcdoc.includes('src="./app.js"'));
       assert.ok(!srcdoc.includes('from "./dep.js"'));
       assert.ok(decodeURIComponent(srcdoc).includes('export const note = "from \'./dep.js\'"'));
+      assert.ok(srcdoc.includes("%27Hello%27"));
+      assert.ok(!srcdoc.includes("'Hello'"));
 
       // Live update on CSS re-sync
       port.deliver({

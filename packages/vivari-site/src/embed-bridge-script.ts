@@ -103,7 +103,7 @@ const EMBED_BRIDGE_GLUE = `(function () {
         var nextSeen = new Set(seen);
         nextSeen.add(resolved);
         var bundledDep = bundleModuleScript(fileMap.get(resolved), resolved, fileMap, nextSeen);
-        return lead + prefix + quote + 'data:text/javascript;charset=utf-8,' + encodeURIComponent(bundledDep) + quote;
+        return lead + prefix + quote + 'data:text/javascript;charset=utf-8,' + encodeURIComponent(bundledDep).replace(/'/g, '%27') + quote;
       });
     }
     function readHtmlAttr(attrs, name) {
