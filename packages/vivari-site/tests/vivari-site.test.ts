@@ -984,4 +984,90 @@ describe('/embed/bridge.js payload behavior', () => {
       }
     }
   });
+
+  it('composes multi-file srcdoc with inlined CSS (@import), classic JS, ES module imports, tag escaping, and external URLs', async () => {
+    const createdFrames: Array<{ srcdoc: string }> = [];
+    const mainEl = { appendChild() {}, children: [] as unknown[] };
+    const statusEl = { textContent: '' };
+    const stubDoc = {
+      querySelector(selector: string) {
+        if (selector === '[data-vivari-runtime-status]') return statusEl;
+        if (selector === 'main') return mainEl;
+        return null;
+      },
+      createElement() {
+        const frame = {
+          attrs: {} as Record<string, string>,
+          style: { cssText: '' },
+          srcdoc: '',
+          setAttribute(k: string, v: string) {
+            this.attrs[k] = v;
+          },
+          remove() {},
+        };
+        createdFrames.push(frame);
+        return frame;
+      },
+    };
+    const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { value: stubDoc, configurable: true, writable: true });
+    try {
+      const stub = createStubSelf(`https://vivari.aiapp.run/embed/?handshake=${NONCE}`);
+      evaluateScript(stub, { protocol: 'vivari-embed/1', allowedParentOrigins: [PARENT_ORIGIN] });
+      await new Promise((r) => setTimeout(r, 0));
+      const port = createStubPort();
+      stub.dispatch({ origin: PARENT_ORIGIN, data: {}, ports: [port] });
+      port.deliver({ type: 'ready', protocol: 'vivari-embed/1', nonce: NONCE });
+      await stub.__vivariEmbedBridge?.connected;
+
+      const entryHtml =
+        '<!doctype html><html><head>' +
+        '<link rel="stylesheet" href="./styles/main.css">' +
+        '<link rel="stylesheet" href="https://cdn.example.invalid/ext.css">' +
+        '</head><body>' +
+        '<script src="classic.js"></script>' +
+        '<script type="module" src="./app.js"></script>' +
+        '</body></html>';
+      port.deliver({
+        type: 'sync-files',
+        requestId: 'sf-multi-1',
+        files: [
+          { path: 'index.html', content: entryHtml },
+          { path: 'styles/main.css', content: '@import "./tokens.css";\nbody { color: red; }' },
+          { path: 'styles/tokens.css', content: ':root { --x: "</style>"; }' },
+          { path: 'classic.js', content: 'window.__x = "</script>";' },
+          { path: 'app.js', content: "import { msg } from './dep.js';\nconsole.log(msg);" },
+          { path: 'dep.js', content: "export const msg = 'hi';" },
+        ],
+        deletePaths: [],
+      });
+      await new Promise((r) => setTimeout(r, 0));
+
+      const srcdoc = createdFrames[0]?.srcdoc ?? '';
+      assert.ok(srcdoc.includes('<style data-vivari-inline-path="styles/main.css">'));
+      assert.ok(srcdoc.includes('<\\/style>'));
+      assert.ok(srcdoc.includes('body { color: red; }'));
+      assert.ok(srcdoc.includes('<link rel="stylesheet" href="https://cdn.example.invalid/ext.css">'));
+      assert.ok(srcdoc.includes('<script>window.__x = "<\\/script>";</script>'));
+      assert.ok(srcdoc.includes('<script type="module">'));
+      assert.ok(srcdoc.includes('data:text/javascript;charset=utf-8,'));
+      assert.ok(!srcdoc.includes('src="./app.js"'));
+
+      // Live update on CSS re-sync
+      port.deliver({
+        type: 'sync-files',
+        requestId: 'sf-multi-2',
+        files: [{ path: 'styles/main.css', content: 'body { color: blue; }' }],
+        deletePaths: [],
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      assert.ok((createdFrames[0]?.srcdoc ?? '').includes('body { color: blue; }'));
+    } finally {
+      if (prevDoc) {
+        Object.defineProperty(globalThis, 'document', prevDoc);
+      } else {
+        Reflect.deleteProperty(globalThis, 'document');
+      }
+    }
+  });
 });

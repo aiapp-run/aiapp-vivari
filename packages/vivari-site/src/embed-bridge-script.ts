@@ -47,6 +47,96 @@ const EMBED_BRIDGE_GLUE = `(function () {
         }
       }
     }
+    function normalizeAssetPath(rawPath) {
+      if (typeof rawPath !== 'string') return '';
+      var clean = rawPath.split('?')[0].split('#')[0].replace(/\\\\/g, '/');
+      var parts = clean.split('/');
+      var out = [];
+      for (var i = 0; i < parts.length; i += 1) {
+        var seg = parts[i];
+        if (!seg || seg === '.') continue;
+        if (seg === '..') {
+          if (out.length > 0) out.pop();
+          continue;
+        }
+        out.push(seg);
+      }
+      return out.join('/');
+    }
+    function isExternalAssetRef(ref) {
+      if (typeof ref !== 'string') return true;
+      var trimmed = ref.trim();
+      if (!trimmed || trimmed.charAt(0) === '#' || trimmed.slice(0, 2) === '//') return true;
+      return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+    }
+    function buildNormalizedFileMap() {
+      var map = new Map();
+      files.forEach(function (content, key) {
+        var norm = normalizeAssetPath(key);
+        if (norm) map.set(norm, content);
+      });
+      return map;
+    }
+    function resolveRelativeAsset(basePath, ref, fileMap) {
+      if (isExternalAssetRef(ref)) return null;
+      var trimmed = ref.trim();
+      var candidate = trimmed.charAt(0) === '/'
+        ? normalizeAssetPath(trimmed)
+        : normalizeAssetPath((basePath ? basePath.replace(/[^/]*$/, '') : '') + trimmed);
+      return fileMap.has(candidate) ? candidate : null;
+    }
+    function inlineCssImports(cssText, cssPath, fileMap, depth, seen) {
+      if (depth > 4) return cssText;
+      return cssText.replace(/@import\\s+(?:url\\(\\s*(['"]?)([^)'"]+)\\1\\s*\\)|(['"])([^'"]+)\\3)[^;]*;/gi, function (full, _q1, u1, _q2, u2) {
+        var ref = u1 || u2;
+        var resolved = resolveRelativeAsset(cssPath, ref, fileMap);
+        if (!resolved || seen.has(resolved)) return full;
+        var nextSeen = new Set(seen);
+        nextSeen.add(resolved);
+        return inlineCssImports(fileMap.get(resolved), resolved, fileMap, depth + 1, nextSeen);
+      });
+    }
+    function bundleModuleScript(jsText, jsPath, fileMap, seen) {
+      return jsText.replace(/(\\b(?:import|export)\\b[\\s\\S]*?\\bfrom\\s*|\\bimport\\s*)(['"])([^'"]+)\\2/g, function (full, prefix, quote, ref) {
+        var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
+        if (!resolved || seen.has(resolved)) return full;
+        var nextSeen = new Set(seen);
+        nextSeen.add(resolved);
+        var bundledDep = bundleModuleScript(fileMap.get(resolved), resolved, fileMap, nextSeen);
+        return prefix + quote + 'data:text/javascript;charset=utf-8,' + encodeURIComponent(bundledDep) + quote;
+      });
+    }
+    function readHtmlAttr(attrs, name) {
+      var re = new RegExp('(?:^|\\\\s)' + name + '\\\\s*=\\\\s*(?:"([^"]*)"|\\'([^\\']*)\\'|([^\\\\s>]+))', 'i');
+      var m = re.exec(attrs);
+      return m ? (m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3])) : null;
+    }
+    function composeSrcdocHtml(entryHtml) {
+      var fileMap = buildNormalizedFileMap();
+      var html = entryHtml.replace(/<link\\b([^>]*)>/gi, function (full, attrs) {
+        var rel = readHtmlAttr(attrs, 'rel');
+        if (!rel || !/\\bstylesheet\\b/i.test(rel)) return full;
+        var href = readHtmlAttr(attrs, 'href');
+        var resolved = href ? resolveRelativeAsset('index.html', href, fileMap) : null;
+        if (!resolved) return full;
+        var seen = new Set([resolved]);
+        var css = inlineCssImports(fileMap.get(resolved), resolved, fileMap, 0, seen);
+        return '<style data-vivari-inline-path="' + resolved.replace(/"/g, '&quot;') + '">' + css.replace(/<\\/style/gi, '<\\\\/style') + '</style>';
+      });
+      html = html.replace(/<script\\b([^>]*)>\\s*<\\/script>/gi, function (full, attrs) {
+        var src = readHtmlAttr(attrs, 'src');
+        var resolved = src ? resolveRelativeAsset('index.html', src, fileMap) : null;
+        if (!resolved) return full;
+        var cleanedAttrs = attrs.replace(/\\s+src\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, '');
+        var isModule = /\\btype\\s*=\\s*(?:"module"|'module'|module(?:\\s|$))/i.test(cleanedAttrs);
+        var js = fileMap.get(resolved);
+        if (isModule) {
+          js = bundleModuleScript(js, resolved, fileMap, new Set([resolved]));
+        }
+        return '<script' + cleanedAttrs + '>' + js.replace(/<\\/script/gi, '<\\\\/script') + '</scr' + 'ipt>';
+      });
+      return html;
+    }
     function renderPreviewDom() {
       var entryHtml = files.get('index.html');
       if (typeof entryHtml !== 'string') entryHtml = files.get('/index.html');
@@ -85,7 +175,7 @@ const EMBED_BRIDGE_GLUE = `(function () {
         }
       }
       if (previewFrame) {
-        previewFrame.srcdoc = entryHtml;
+        previewFrame.srcdoc = composeSrcdocHtml(entryHtml);
       }
       previewRendered = true;
     }
