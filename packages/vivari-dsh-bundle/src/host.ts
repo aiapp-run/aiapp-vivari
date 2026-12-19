@@ -136,6 +136,65 @@ function normalizeServiceAlias(raw: unknown): string | null {
   return raw;
 }
 
+const REMOTE_SERVICE_TIMEOUT_MS = 15_000;
+const REMOTE_SERVICE_MAX_RESPONSE_BYTES = 1024 * 1024;
+
+function cancelResponseBody(res: Response): void {
+  void res.body?.cancel().catch(() => {});
+}
+
+async function readBoundedRemoteJson(res: Response, maxBytes: number): Promise<unknown> {
+  const rawLength = res.headers.get('content-length');
+  if (rawLength !== null) {
+    const trimmed = rawLength.trim();
+    if (!/^[0-9]+$/.test(trimmed)) {
+      cancelResponseBody(res);
+      return null;
+    }
+    const declared = Number(trimmed);
+    if (!Number.isSafeInteger(declared) || declared > maxBytes) {
+      cancelResponseBody(res);
+      return null;
+    }
+  }
+  let text: string;
+  if (res.body !== null) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const chunks: string[] = [];
+    let totalBytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      text = chunks.join('');
+    } catch {
+      await reader.cancel().catch(() => {});
+      return null;
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    text = await res.text().catch(() => '');
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      return null;
+    }
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 export function createRemoteVivariBridge(options: RemoteVivariBridgeOptions): VivariRuntimeBridge {
   const originParsed = parseVivariOrigin(options.serviceOrigin);
   if (!originParsed.ok) {
@@ -176,14 +235,28 @@ export function createRemoteVivariBridge(options: RemoteVivariBridgeOptions): Vi
       'content-type': 'application/json',
       ...(resolvedBearer !== undefined ? { authorization: `Bearer ${resolvedBearer}` } : {}),
     };
+    const signal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(REMOTE_SERVICE_TIMEOUT_MS)
+        : undefined;
     const res = await fetchImpl(endpoint, {
       method: 'POST',
       headers,
       ...(resolvedBearer !== undefined ? {} : { credentials: 'same-origin' }),
+      redirect: 'manual',
+      ...(signal !== undefined ? { signal } : {}),
       body: JSON.stringify({ operation, payload }),
     });
-    const parsed: unknown = await res.json().catch(() => null);
-    if (!res.ok || !isPlainRecord(parsed) || hasForbiddenOwnKeys(parsed) || parsed['ok'] === false) {
+    if (String(res.type) === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      cancelResponseBody(res);
+      throw new Error(`vivari-dsh-bundle: remote service redirect blocked (${String(res.status)})`);
+    }
+    if (!res.ok) {
+      cancelResponseBody(res);
+      throw new Error(`vivari-dsh-bundle: remote service failed (${String(res.status)})`);
+    }
+    const parsed: unknown = await readBoundedRemoteJson(res, REMOTE_SERVICE_MAX_RESPONSE_BYTES);
+    if (!isPlainRecord(parsed) || hasForbiddenOwnKeys(parsed) || parsed['ok'] === false) {
       throw new Error(`vivari-dsh-bundle: remote service failed (${String(res.status)})`);
     }
     return parsed;

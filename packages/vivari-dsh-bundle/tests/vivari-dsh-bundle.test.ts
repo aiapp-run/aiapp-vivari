@@ -25,6 +25,7 @@ import {
   resolveVivariOrigin,
   apply as applyHost,
   createHandshakeNonce,
+  createRemoteVivariBridge,
   createVivariIframeConnection,
   VivariEmbedConnectionError,
 } from '../src/host.ts';
@@ -1382,6 +1383,85 @@ test('host and client pair automatically via dsh-host:<tabId> worker name and __
       Reflect.deleteProperty(globalThis, '__AIAPP_DSH_TAB_INSTANCE_ID__');
     }
   }
+});
+
+test('createRemoteVivariBridge enforces redirect:manual, timeout signal, body cancel, and bounded JSON', async () => {
+  const seenInits: Array<RequestInit | undefined> = [];
+  let cancelledCount = 0;
+
+  const makeStreamResponse = (status: number, bodyText: string, extraHeaders?: Record<string, string>, typeOverride?: string): Response => {
+    const encoded = new TextEncoder().encode(bodyText);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoded);
+        controller.close();
+      },
+      cancel() {
+        cancelledCount += 1;
+      },
+    });
+    const res = new Response(stream, {
+      status,
+      ...(extraHeaders !== undefined ? { headers: extraHeaders } : {}),
+    });
+    if (typeOverride !== undefined) {
+      Object.defineProperties(res, {
+        type: { value: typeOverride, configurable: true },
+        status: { value: 0, configurable: true },
+      });
+    }
+    return res;
+  };
+
+  const redirectBridge = createRemoteVivariBridge({
+    serviceOrigin: ORIGIN,
+    bearerToken: 'tok_vivari',
+    fetchImpl: async (_input, init) => {
+      seenInits.push(init);
+      return makeStreamResponse(302, 'redirect', { location: 'https://evil.example/' });
+    },
+  });
+  await assert.rejects(() => redirectBridge.previewStatus(), /redirect blocked/);
+  assert.equal(seenInits[0]?.redirect, 'manual');
+  assert.equal(seenInits[0]?.signal instanceof AbortSignal, true);
+  assert.equal(cancelledCount, 1);
+
+  const opaqueBridge = createRemoteVivariBridge({
+    serviceOrigin: ORIGIN,
+    bearerToken: 'tok_vivari',
+    fetchImpl: async () => makeStreamResponse(200, 'opaque', undefined, 'opaqueredirect'),
+  });
+  await assert.rejects(() => opaqueBridge.previewStatus(), /redirect blocked/);
+  assert.equal(cancelledCount, 2);
+
+  const errorBridge = createRemoteVivariBridge({
+    serviceOrigin: ORIGIN,
+    bearerToken: 'tok_vivari',
+    fetchImpl: async () => makeStreamResponse(502, 'bad gateway'),
+  });
+  await assert.rejects(() => errorBridge.previewStatus(), /remote service failed \(502\)/);
+  assert.equal(cancelledCount, 3);
+
+  const oversizedBridge = createRemoteVivariBridge({
+    serviceOrigin: ORIGIN,
+    bearerToken: 'tok_vivari',
+    fetchImpl: async () => makeStreamResponse(200, '{}', { 'content-length': String(2 * 1024 * 1024) }),
+  });
+  await assert.rejects(() => oversizedBridge.previewStatus(), /remote service failed \(200\)/);
+  assert.equal(cancelledCount, 4);
+
+  const okBridge = createRemoteVivariBridge({
+    serviceOrigin: ORIGIN,
+    bearerToken: 'tok_vivari',
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({ ok: true, preview: { state: 'ready', url: `${ORIGIN}/p/1`, message: null } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+  const status = await okBridge.previewStatus();
+  assert.equal(status.state, 'ready');
+  assert.equal(status.url, `${ORIGIN}/p/1`);
 });
 
 // ---- package-level hygiene scans ---------------------------------------------------
