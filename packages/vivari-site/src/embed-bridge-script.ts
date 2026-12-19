@@ -109,16 +109,234 @@ const EMBED_BRIDGE_GLUE = `(function () {
         memo.set(resolved, dataUrl);
         return dataUrl;
       }
-      var rewritten = jsText.replace(/(^|[;{}\\r\\n]\\s*)((?:import|export)\\s+[\\w*\\s{},$]+?\\s+from\\s+|import\\s+)(['"])([^'"]+)\\3/gm, function (full, lead, prefix, quote, ref) {
-        var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
-        if (!resolved) return full;
-        return lead + prefix + quote + toModuleDataUrl(resolved) + quote;
-      });
-      return rewritten.replace(/\\bimport\\s*\\(\\s*(['"])([^'"]+)\\1\\s*\\)/gm, function (full, quote, ref) {
-        var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
-        if (!resolved) return full;
-        return 'import(' + quote + toModuleDataUrl(resolved) + quote + ')';
-      });
+      var n = jsText.length;
+      var out = [];
+      var lastEmit = 0;
+      var stmtStart = true;
+      var prevToken = '';
+      var BACKTICK = String.fromCharCode(96);
+      function isIdentStart(ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch === '$';
+      }
+      function isIdentPart(ch) {
+        return isIdentStart(ch) || (ch >= '0' && ch <= '9');
+      }
+      function skipWsAndComments(pos) {
+        while (pos < n) {
+          var c = jsText.charAt(pos);
+          if (c === ' ' || c === '\\t' || c === '\\r' || c === '\\n') {
+            pos++;
+          } else if (c === '/' && jsText.charAt(pos + 1) === '/') {
+            pos += 2;
+            while (pos < n && jsText.charAt(pos) !== '\\n') pos++;
+          } else if (c === '/' && jsText.charAt(pos + 1) === '*') {
+            pos += 2;
+            while (pos < n && !(jsText.charAt(pos) === '*' && jsText.charAt(pos + 1) === '/')) pos++;
+            pos += 2;
+          } else {
+            break;
+          }
+        }
+        return pos;
+      }
+      function readStringEnd(start) {
+        var q = jsText.charAt(start);
+        var p = start + 1;
+        while (p < n) {
+          var ch = jsText.charAt(p);
+          if (ch === '\\\\') {
+            p += 2;
+            continue;
+          }
+          if (ch === q) return p + 1;
+          p++;
+        }
+        return n;
+      }
+      function scanTemplate(start) {
+        var p = start + 1;
+        while (p < n) {
+          var ch = jsText.charAt(p);
+          if (ch === '\\\\') {
+            p += 2;
+          } else if (ch === BACKTICK) {
+            return p + 1;
+          } else if (ch === '$' && jsText.charAt(p + 1) === '{') {
+            p += 2;
+            p = scanCode(p, true);
+          } else {
+            p++;
+          }
+        }
+        return n;
+      }
+      function scanRegexEnd(start) {
+        var p = start + 1;
+        var inClass = false;
+        while (p < n) {
+          var ch = jsText.charAt(p);
+          if (ch === '\\\\') {
+            p += 2;
+          } else if (ch === '[' && !inClass) {
+            inClass = true;
+            p++;
+          } else if (ch === ']' && inClass) {
+            inClass = false;
+            p++;
+          } else if (ch === '/' && !inClass) {
+            p++;
+            while (p < n && isIdentPart(jsText.charAt(p))) p++;
+            return p;
+          } else if (ch === '\\n' || ch === '\\r') {
+            return start + 1;
+          } else {
+            p++;
+          }
+        }
+        return n;
+      }
+      function canStartRegex() {
+        return prevToken === '' || prevToken === ';' || prevToken === '{' || prevToken === '(' || prevToken === '[' || prevToken === ',' || prevToken === '=' || prevToken === ':' || prevToken === '?' || prevToken === '!' || prevToken === '&' || prevToken === '|' || prevToken === 'return' || prevToken === 'typeof' || prevToken === 'throw';
+      }
+      function tryRewriteModuleSpecifier(kw, kwStart, afterKw) {
+        var p = skipWsAndComments(afterKw);
+        if (p >= n) return null;
+        var ch = jsText.charAt(p);
+        if (ch === '(' && kw === 'import' && prevToken !== '.') {
+          var argPos = skipWsAndComments(p + 1);
+          var q = jsText.charAt(argPos);
+          if (q === "'" || q === '"') {
+            var strEnd = readStringEnd(argPos);
+            var closePos = skipWsAndComments(strEnd);
+            if (jsText.charAt(closePos) === ')') {
+              var ref = jsText.slice(argPos + 1, strEnd - 1);
+              var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
+              if (resolved) {
+                return { replaceFrom: argPos, replaceTo: strEnd, replacement: q + toModuleDataUrl(resolved) + q, nextPos: closePos + 1 };
+              }
+            }
+          }
+          return null;
+        }
+        if (prevToken === '.') return null;
+        if (!stmtStart) return null;
+        if (kw === 'import' && (ch === "'" || ch === '"')) {
+          var directEnd = readStringEnd(p);
+          var directRef = jsText.slice(p + 1, directEnd - 1);
+          var directRes = resolveRelativeAsset(jsPath, directRef, fileMap);
+          if (directRes) {
+            return { replaceFrom: p, replaceTo: directEnd, replacement: ch + toModuleDataUrl(directRes) + ch, nextPos: directEnd };
+          }
+          return null;
+        }
+        var scan = p;
+        var braceDepth = 0;
+        while (scan < n) {
+          scan = skipWsAndComments(scan);
+          if (scan >= n) break;
+          var sc = jsText.charAt(scan);
+          if (sc === '{') { braceDepth++; scan++; continue; }
+          if (sc === '}') { if (braceDepth > 0) braceDepth--; scan++; continue; }
+          if (sc === ';' && braceDepth === 0) break;
+          if ((sc === "'" || sc === '"') && braceDepth === 0) {
+            var sEnd = readStringEnd(scan);
+            scan = sEnd;
+            continue;
+          }
+          if (isIdentStart(sc)) {
+            var idStart = scan;
+            while (scan < n && isIdentPart(jsText.charAt(scan))) scan++;
+            if (braceDepth === 0 && jsText.slice(idStart, scan) === 'from') {
+              var qPos = skipWsAndComments(scan);
+              var fq = jsText.charAt(qPos);
+              if (fq === "'" || fq === '"') {
+                var fqEnd = readStringEnd(qPos);
+                var modRef = jsText.slice(qPos + 1, fqEnd - 1);
+                var modRes = resolveRelativeAsset(jsPath, modRef, fileMap);
+                if (modRes) {
+                  return { replaceFrom: qPos, replaceTo: fqEnd, replacement: fq + toModuleDataUrl(modRes) + fq, nextPos: fqEnd };
+                }
+              }
+              break;
+            }
+            continue;
+          }
+          scan++;
+        }
+        return null;
+      }
+      function scanCode(startPos, stopOnBrace) {
+        var i = startPos;
+        var depth = 0;
+        while (i < n) {
+          var c = jsText.charAt(i);
+          if (c === '\\n' || c === '\\r') {
+            if (prevToken !== '.') stmtStart = true;
+            i++;
+          } else if (c === ' ' || c === '\\t') {
+            i++;
+          } else if (c === '/' && jsText.charAt(i + 1) === '/') {
+            i += 2;
+            while (i < n && jsText.charAt(i) !== '\\n') i++;
+            if (prevToken !== '.') stmtStart = true;
+          } else if (c === '/' && jsText.charAt(i + 1) === '*') {
+            i += 2;
+            while (i < n && !(jsText.charAt(i) === '*' && jsText.charAt(i + 1) === '/')) i++;
+            i += 2;
+          } else if (c === "'" || c === '"') {
+            i = readStringEnd(i);
+            prevToken = 'str';
+            stmtStart = false;
+          } else if (c === BACKTICK) {
+            i = scanTemplate(i);
+            prevToken = 'str';
+            stmtStart = false;
+          } else if (c === '/' && canStartRegex()) {
+            i = scanRegexEnd(i);
+            prevToken = 're';
+            stmtStart = false;
+          } else if (isIdentStart(c)) {
+            var kwStart = i;
+            while (i < n && isIdentPart(jsText.charAt(i))) i++;
+            var ident = jsText.slice(kwStart, i);
+            if (ident === 'import' || ident === 'export') {
+              var rw = tryRewriteModuleSpecifier(ident, kwStart, i);
+              if (rw) {
+                out.push(jsText.slice(lastEmit, rw.replaceFrom), rw.replacement);
+                lastEmit = rw.replaceTo;
+                i = rw.nextPos;
+                prevToken = 'str';
+                stmtStart = false;
+                continue;
+              }
+            }
+            prevToken = ident;
+            stmtStart = false;
+          } else {
+            if (c === '{') {
+              if (stopOnBrace) depth++;
+              stmtStart = true;
+            } else if (c === '}') {
+              if (stopOnBrace) {
+                if (depth === 0) return i + 1;
+                depth--;
+              }
+              stmtStart = true;
+            } else if (c === ';') {
+              stmtStart = true;
+            } else {
+              stmtStart = false;
+            }
+            prevToken = c;
+            i++;
+          }
+        }
+        return i;
+      }
+      scanCode(0, false);
+      if (lastEmit === 0) return jsText;
+      out.push(jsText.slice(lastEmit));
+      return out.join('');
     }
     function readHtmlAttr(attrs, name) {
       var re = new RegExp('(?:^|\\\\s)' + name + '\\\\s*=\\\\s*(?:"([^"]*)"|\\'([^\\']*)\\'|([^\\\\s>]+))', 'i');

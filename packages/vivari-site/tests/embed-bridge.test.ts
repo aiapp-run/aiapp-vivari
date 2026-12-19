@@ -548,4 +548,33 @@ describe('embed-bridge static hygiene', () => {
     assert.equal(/import\s*\(\s*['"]node:/i.test(source), false);
     assert.equal(/require\s*\(\s*['"]node:/i.test(source), false);
   });
+
+  it('P2-07: lexical module rewriter resolves tight ESM syntax and preserves string/comment literals', async () => {
+    const { buildEmbedBridgeScript } = await import('../src/embed-bridge-script.ts');
+    const script = buildEmbedBridgeScript();
+    const fnMatch = /function bundleModuleScript\([\s\S]*?\n    function readHtmlAttr/.exec(script);
+    assert.ok(fnMatch !== null, 'bundleModuleScript should exist in embed-bridge-script');
+    const body = fnMatch[0].replace(/\n    function readHtmlAttr$/, '');
+    const resolveFn = `
+      function resolveRelativeAsset(basePath, ref, fileMap) {
+        if (ref === './x.js' && fileMap.has('x.js')) return 'x.js';
+        return null;
+      }
+    `;
+    const runBundler = new Function('jsText', 'fileMap', `${resolveFn}\n${body}\nreturn bundleModuleScript(jsText, 'main.js', fileMap, new Set(['main.js']), new Map());`);
+    const fileMap = new Map<string, string>([
+      ['main.js', [
+        "import{ x }from'./x.js'",
+        'const help = "import(\'./x.js\')";',
+        "// import './x.js'",
+        "const dyn = () => import('./x.js');",
+      ].join('\n')],
+      ['x.js', 'export const x = 42;'],
+    ]);
+    const bundled = runBundler(fileMap.get('main.js'), fileMap) as string;
+    assert.equal(bundled.includes('import{ x }from\'data:text/javascript;charset=utf-8,'), true);
+    assert.equal(bundled.includes('const help = "import(\'./x.js\')";'), true);
+    assert.equal(bundled.includes("// import './x.js'"), true);
+    assert.equal(bundled.includes('import(\'data:text/javascript;charset=utf-8,'), true);
+  });
 });
