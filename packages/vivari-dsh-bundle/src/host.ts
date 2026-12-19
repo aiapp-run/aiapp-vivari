@@ -139,6 +139,36 @@ function normalizeServiceAlias(raw: unknown): string | null {
 const REMOTE_SERVICE_TIMEOUT_MS = 15_000;
 const REMOTE_SERVICE_MAX_RESPONSE_BYTES = 1024 * 1024;
 
+const FORBIDDEN_JSON_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+function hasUnsafeJsonTree(value: unknown, maxDepth = 32): boolean {
+  const seen = new Set<object>();
+  const stack: { readonly node: unknown; readonly depth: number }[] = [{ node: value, depth: 0 }];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === undefined) continue;
+    const { node, depth } = current;
+    if (node === null || typeof node !== 'object') continue;
+    if (depth > maxDepth) return true;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      if (node.length > 0 && depth + 1 > maxDepth) return true;
+      for (let i = node.length - 1; i >= 0; i -= 1) {
+        stack.push({ node: node[i], depth: depth + 1 });
+      }
+      continue;
+    }
+    const keys = Object.getOwnPropertyNames(node);
+    if (keys.length > 0 && depth + 1 > maxDepth) return true;
+    for (const key of keys) {
+      if (FORBIDDEN_JSON_KEYS.has(key)) return true;
+      stack.push({ node: Reflect.get(node, key), depth: depth + 1 });
+    }
+  }
+  return false;
+}
+
 function cancelResponseBody(res: Response): void {
   void res.body?.cancel().catch(() => {});
 }
@@ -189,7 +219,8 @@ async function readBoundedRemoteJson(res: Response, maxBytes: number): Promise<u
     }
   }
   try {
-    return JSON.parse(text) as unknown;
+    const parsed: unknown = JSON.parse(text);
+    return hasUnsafeJsonTree(parsed) ? null : parsed;
   } catch {
     return null;
   }

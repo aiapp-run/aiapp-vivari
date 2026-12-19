@@ -1462,6 +1462,17 @@ test('createRemoteVivariBridge enforces redirect:manual, timeout signal, body ca
   const status = await okBridge.previewStatus();
   assert.equal(status.state, 'ready');
   assert.equal(status.url, `${ORIGIN}/p/1`);
+
+  const pollutedBridge = createRemoteVivariBridge({
+    serviceOrigin: ORIGIN,
+    bearerToken: 'tok_vivari',
+    fetchImpl: async () =>
+      new Response(
+        '{"ok":true,"preview":{"state":"ready","__proto__":{"polluted":true}}}',
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+  await assert.rejects(() => pollutedBridge.previewStatus(), /remote service failed \(200\)/);
 });
 
 // ---- package-level hygiene scans ---------------------------------------------------
