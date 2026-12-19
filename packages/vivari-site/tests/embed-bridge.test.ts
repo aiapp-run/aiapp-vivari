@@ -568,6 +568,7 @@ describe('embed-bridge static hygiene', () => {
         'const help = "import(\'./x.js\')";',
         "// import './x.js'",
         "const dyn = () => import('./x.js');",
+        "const dynOpts = () => import('./x.js', { with: { type: 'javascript' } });",
       ].join('\n')],
       ['x.js', 'export const x = 42;'],
     ]);
@@ -576,5 +577,7 @@ describe('embed-bridge static hygiene', () => {
     assert.equal(bundled.includes('const help = "import(\'./x.js\')";'), true);
     assert.equal(bundled.includes("// import './x.js'"), true);
     assert.equal(bundled.includes('import(\'data:text/javascript;charset=utf-8,'), true);
+    assert.equal(bundled.includes("{ with: { type: 'javascript' } }"), true);
+    assert.equal(bundled.includes("import('./x.js',"), false);
   });
 });

@@ -208,11 +208,12 @@ const EMBED_BRIDGE_GLUE = `(function () {
           if (q === "'" || q === '"') {
             var strEnd = readStringEnd(argPos);
             var closePos = skipWsAndComments(strEnd);
-            if (jsText.charAt(closePos) === ')') {
+            var afterStrCh = jsText.charAt(closePos);
+            if (afterStrCh === ')' || afterStrCh === ',') {
               var ref = jsText.slice(argPos + 1, strEnd - 1);
               var resolved = resolveRelativeAsset(jsPath, ref, fileMap);
               if (resolved) {
-                return { replaceFrom: argPos, replaceTo: strEnd, replacement: q + toModuleDataUrl(resolved) + q, nextPos: closePos + 1 };
+                return { replaceFrom: argPos, replaceTo: strEnd, replacement: q + toModuleDataUrl(resolved) + q, nextPos: strEnd };
               }
             }
           }
