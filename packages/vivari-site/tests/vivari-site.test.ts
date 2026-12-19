@@ -1105,8 +1105,8 @@ describe('/embed/bridge.js payload behavior', () => {
 
   it('serves bilingual brand-neutral /terms and /privacy routes with strict CSP and studio footer links', async () => {
     const studioHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/studio/`), NO_ENV).text();
-    assert.match(studioHtml, /href="\/terms"/);
-    assert.match(studioHtml, /href="\/privacy"/);
+    assert.match(studioHtml, /href="\/terms\?lang=en"/);
+    assert.match(studioHtml, /href="\/privacy\?lang=en"/);
 
     for (const path of ['/terms', '/privacy']) {
       const enRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`), NO_ENV);
@@ -1116,6 +1116,9 @@ describe('/embed/bridge.js payload behavior', () => {
       assert.match(enRes.headers.get('content-security-policy') ?? '', /default-src 'none'/);
       const enHtml = await enRes.text();
       assert.match(enHtml, /<html lang="en">/);
+      assert.ok(enHtml.includes('href="/studio/?lang=en"'));
+      const enSiblingPath = path === '/terms' ? '/privacy?lang=en' : '/terms?lang=en';
+      assert.ok(enHtml.includes(`href="${enSiblingPath}"`), `expected sibling link ${enSiblingPath}`);
       assert.equal(/<script\b/i.test(enHtml), false);
       assert.equal(/\son\w+\s*=/i.test(enHtml), false);
       assert.equal(/domon/i.test(enHtml), false);
@@ -1124,6 +1127,7 @@ describe('/embed/bridge.js payload behavior', () => {
       assert.equal(zhQueryRes.status, 200);
       const zhHtml = await zhQueryRes.text();
       assert.match(zhHtml, /<html lang="zh">/);
+      assert.ok(zhHtml.includes('href="/studio/?lang=zh-CN"'));
       const siblingPath = path === '/terms' ? '/privacy?lang=zh-CN' : '/terms?lang=zh-CN';
       assert.ok(zhHtml.includes(`href="${siblingPath}"`), `expected sibling link ${siblingPath}`);
 

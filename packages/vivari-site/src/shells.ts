@@ -203,8 +203,8 @@ export function buildStudioShell(locale: VivariShellLocale): string {
 <p><a href="/embed/" rel="noopener">${text(copy.studioEmbedLink)}</a></p>
 <noscript><p>${text(copy.studioNoScript)}</p></noscript>
 <nav class="vivari-legal" aria-label="Legal">
-  <a href="/terms">${text(copy.termsLink)}</a>
-  <a href="/privacy">${text(copy.privacyLink)}</a>
+  <a href="/terms?lang=${locale === 'zh' ? 'zh-CN' : 'en'}">${text(copy.termsLink)}</a>
+  <a href="/privacy?lang=${locale === 'zh' ? 'zh-CN' : 'en'}">${text(copy.privacyLink)}</a>
 </nav>
 </main>
 <script type="module" src="/preview-launcher.js"></script>
@@ -276,7 +276,7 @@ const VIVARI_LEGAL_COPY: Readonly<Record<VivariLegalDoc, Readonly<Record<VivariS
       s3Body: 'You retain responsibility for the projects you author, run, and export from the Vivari Studio.',
       backToStudio: 'Return to Vivari Studio',
       siblingLabel: 'Privacy Policy',
-      siblingPath: '/privacy',
+      siblingPath: '/privacy?lang=en',
       langToggleLabel: '中文',
       langToggleQuery: '/terms?lang=zh-CN',
     }),
@@ -308,7 +308,7 @@ const VIVARI_LEGAL_COPY: Readonly<Record<VivariLegalDoc, Readonly<Record<VivariS
       s3Body: 'Vivari legal and shell pages ship zero third-party analytics or advertising trackers.',
       backToStudio: 'Return to Vivari Studio',
       siblingLabel: 'Terms of Service',
-      siblingPath: '/terms',
+      siblingPath: '/terms?lang=en',
       langToggleLabel: '中文',
       langToggleQuery: '/privacy?lang=zh-CN',
     }),
@@ -350,7 +350,7 @@ export function buildLegalPage(doc: VivariLegalDoc, locale: VivariShellLocale): 
 <section><h2>${text(copy.s2Title)}</h2><p>${text(copy.s2Body)}</p></section>
 <section><h2>${text(copy.s3Title)}</h2><p>${text(copy.s3Body)}</p></section>
 <nav class="vivari-legal" aria-label="Legal">
-  <a href="/studio/">${text(copy.backToStudio)}</a>
+  <a href="/studio/?lang=${locale === 'zh' ? 'zh-CN' : 'en'}">${text(copy.backToStudio)}</a>
   <a href="${text(copy.siblingPath)}">${text(copy.siblingLabel)}</a>
 </nav>
 </main>
