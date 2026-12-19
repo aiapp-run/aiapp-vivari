@@ -1076,4 +1076,30 @@ describe('/embed/bridge.js payload behavior', () => {
       }
     }
   });
+
+  it('Wave 15: refuses to persist invalid ?lang= cookies, sets Vary on /embed, and skips invalid cookie entries', () => {
+    const invalidStudio = handleVivariSiteRequest(
+      new Request(`${ORIGIN}/?lang=ja`, { headers: { 'accept-language': 'zh-CN' } }),
+      NO_ENV,
+    );
+    assert.equal(invalidStudio.status, 200);
+    assert.equal(invalidStudio.headers.get('vary'), 'Accept-Language, Cookie');
+    assert.equal(invalidStudio.headers.get('set-cookie'), null);
+
+    const validStudio = handleVivariSiteRequest(new Request(`${ORIGIN}/?lang=zh`), NO_ENV);
+    assert.equal(validStudio.status, 200);
+    assert.match(validStudio.headers.get('set-cookie') ?? '', /^aiapp_locale=zh-CN;/);
+
+    const invalidEmbed = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/?lang=ja`), NO_ENV);
+    assert.equal(invalidEmbed.status, 200);
+    assert.equal(invalidEmbed.headers.get('vary'), 'Accept-Language, Cookie');
+    assert.equal(invalidEmbed.headers.get('set-cookie'), null);
+
+    const validEmbed = handleVivariSiteRequest(new Request(`${ORIGIN}/embed/?lang=zh`), NO_ENV);
+    assert.equal(validEmbed.status, 200);
+    assert.equal(validEmbed.headers.get('vary'), 'Accept-Language, Cookie');
+    assert.match(validEmbed.headers.get('set-cookie') ?? '', /^aiapp_locale=zh-CN;/);
+
+    assert.equal(resolveShellLocale(undefined, undefined, 'aiapp_locale=invalid; aiapp_locale=zh-CN'), 'zh');
+  });
 });

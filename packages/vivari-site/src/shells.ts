@@ -33,11 +33,13 @@ function readCookieShellLocale(rawCookie: unknown): VivariShellLocale | null {
     if (eqIdx <= 0) continue;
     if (part.slice(0, eqIdx).trim() === 'aiapp_locale') {
       const val = part.slice(eqIdx + 1).trim();
+      let parsed: VivariShellLocale | null;
       try {
-        return normalizeShellLocaleTag(decodeURIComponent(val));
+        parsed = normalizeShellLocaleTag(decodeURIComponent(val));
       } catch {
-        return normalizeShellLocaleTag(val);
+        parsed = normalizeShellLocaleTag(val);
       }
+      if (parsed !== null) return parsed;
     }
   }
   return null;

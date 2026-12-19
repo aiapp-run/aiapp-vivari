@@ -46,8 +46,8 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   );
   const queryLocaleHeaders = (base: Readonly<Record<string, string>>): Record<string, string> => {
     const out: Record<string, string> = { ...base, vary: 'Accept-Language, Cookie' };
-    if (rawLangQuery !== null && (locale === 'zh' || locale === 'en')) {
-      const canonical = locale === 'zh' ? 'zh-CN' : 'en';
+    if (normalizedLangQuery !== null) {
+      const canonical = normalizedLangQuery === 'zh' ? 'zh-CN' : 'en';
       const domainAttr = url.hostname.endsWith('.aiapp.run') && url.hostname !== 'aiapp.run' ? '; Domain=.aiapp.run' : '';
       const secureAttr = url.protocol === 'https:' ? '; Secure' : '';
       out['set-cookie'] = `aiapp_locale=${canonical}; Path=/; SameSite=Lax; Max-Age=31536000${domainAttr}${secureAttr}`;
@@ -74,7 +74,11 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
         { ...embedHeaders, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
       );
     }
-    return withHeaders(bodyFor(buildEmbedShell(locale)), 200, { ...embedHeaders, 'content-type': 'text/html; charset=utf-8' });
+    return withHeaders(
+      bodyFor(buildEmbedShell(locale)),
+      200,
+      queryLocaleHeaders({ ...embedHeaders, 'content-type': 'text/html; charset=utf-8' }),
+    );
   }
   return withHeaders(bodyFor('Not Found\n'), 404, VIVARI_HEADER_POLICY.baseline);
 }
