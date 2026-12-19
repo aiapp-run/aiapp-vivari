@@ -1122,7 +1122,10 @@ describe('/embed/bridge.js payload behavior', () => {
 
       const zhQueryRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}?lang=zh-CN`), NO_ENV);
       assert.equal(zhQueryRes.status, 200);
-      assert.match(await zhQueryRes.text(), /<html lang="zh">/);
+      const zhHtml = await zhQueryRes.text();
+      assert.match(zhHtml, /<html lang="zh">/);
+      const siblingPath = path === '/terms' ? '/privacy?lang=zh-CN' : '/terms?lang=zh-CN';
+      assert.ok(zhHtml.includes(`href="${siblingPath}"`), `expected sibling link ${siblingPath}`);
 
       const zhHeaderRes = handleVivariSiteRequest(
         new Request(`${ORIGIN}${path}`, { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } }),
