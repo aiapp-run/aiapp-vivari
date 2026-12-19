@@ -96,6 +96,8 @@ interface ShellCopy {
   readonly studioWorkerNote: string;
   readonly studioEmbedLink: string;
   readonly studioNoScript: string;
+  readonly termsLink: string;
+  readonly privacyLink: string;
   readonly embedIntro: string;
   readonly embedStatus: string;
   readonly embedConsole: string;
@@ -120,6 +122,8 @@ const SHELL_COPY: Readonly<Record<VivariShellLocale, Readonly<ShellCopy>>> = Obj
     studioWorkerNote: 'Preview runtime service worker metadata:',
     studioEmbedLink: 'Embedded agent surface: /embed/',
     studioNoScript: 'Vivari Studio needs JavaScript once the application mounts; this shell stays readable without it.',
+    termsLink: 'Terms',
+    privacyLink: 'Privacy',
     embedIntro: 'The simplified agent-controllable Vivari surface: live preview, runtime status, and console.',
     embedStatus: 'Runtime status: waiting for the Vivari kernel.',
     embedConsole: 'Console output from the running project appears here.',
@@ -143,6 +147,8 @@ const SHELL_COPY: Readonly<Record<VivariShellLocale, Readonly<ShellCopy>>> = Obj
     studioWorkerNote: '预览运行时 Service Worker 元数据：',
     studioEmbedLink: '嵌入代理界面：/embed/',
     studioNoScript: '应用挂载后 Vivari Studio 需要启用 JavaScript；本外壳在无 JS 时仍可阅读。',
+    termsLink: '服务条款',
+    privacyLink: '隐私政策',
     embedIntro: '可受代理控制的 Vivari 精简界面：实时预览、运行时状态与控制台。',
     embedStatus: '运行时状态：等待 Vivari 内核。',
     embedConsole: '运行中项目的控制台输出将显示在这里。',
@@ -173,7 +179,7 @@ export function buildStudioShell(locale: VivariShellLocale): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${text(copy.studioTitle)}</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.6rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}noscript p{color:#d6a24a}[data-vivari-preview-frame] iframe{display:block;width:100%;min-height:36rem;border:0;background:#fff}</style>
+<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.6rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}.vivari-legal{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:0.85rem}noscript p{color:#d6a24a}[data-vivari-preview-frame] iframe{display:block;width:100%;min-height:36rem;border:0;background:#fff}</style>
 </head>
 <body>
 <main>
@@ -196,6 +202,10 @@ export function buildStudioShell(locale: VivariShellLocale): string {
 <p>${text(copy.studioWorkerNote)} <a href="/sw.js" rel="noopener">/sw.js</a></p>
 <p><a href="/embed/" rel="noopener">${text(copy.studioEmbedLink)}</a></p>
 <noscript><p>${text(copy.studioNoScript)}</p></noscript>
+<nav class="vivari-legal" aria-label="Legal">
+  <a href="/terms">${text(copy.termsLink)}</a>
+  <a href="/privacy">${text(copy.privacyLink)}</a>
+</nav>
 </main>
 <script type="module" src="/preview-launcher.js"></script>
 </body>
@@ -229,6 +239,120 @@ export function buildEmbedShell(locale: VivariShellLocale): string {
 <div data-vivari-console>${text(copy.embedConsole)}</div>
 <p data-vivari-isolation-fallback>${text(copy.embedIsolationFallback)} <a href="/studio/" rel="noopener">${text(copy.embedOpenStudio)}</a></p>
 <noscript><p>${text(copy.embedConsole)}</p></noscript>
+</main>
+</body>
+</html>
+`;
+}
+
+export type VivariLegalDoc = 'terms' | 'privacy';
+
+interface VivariLegalCopy {
+  readonly title: string;
+  readonly lead: string;
+  readonly s1Title: string;
+  readonly s1Body: string;
+  readonly s2Title: string;
+  readonly s2Body: string;
+  readonly s3Title: string;
+  readonly s3Body: string;
+  readonly backToStudio: string;
+  readonly siblingLabel: string;
+  readonly siblingPath: string;
+  readonly langToggleLabel: string;
+  readonly langToggleQuery: string;
+}
+
+const VIVARI_LEGAL_COPY: Readonly<Record<VivariLegalDoc, Readonly<Record<VivariShellLocale, Readonly<VivariLegalCopy>>>>> = Object.freeze({
+  terms: Object.freeze({
+    en: Object.freeze({
+      title: 'Vivari Terms of Service',
+      lead: 'Brand-neutral terms for the standalone Vivari browser workspace and preview runtime.',
+      s1Title: '1. Browser-Local Execution Sandbox',
+      s1Body: 'Vivari executes workspace code and previews inside browser-local isolation and a clientId-routed preview Service Worker.',
+      s2Title: '2. Acceptable Use',
+      s2Body: 'Do not use Vivari to bypass origin isolation, probe unauthorized hosts, distribute malware, or conduct abusive automation.',
+      s3Title: '3. Export & Responsibility',
+      s3Body: 'You retain responsibility for the projects you author, run, and export from the Vivari Studio.',
+      backToStudio: 'Return to Vivari Studio',
+      siblingLabel: 'Privacy Policy',
+      siblingPath: '/privacy',
+      langToggleLabel: '中文',
+      langToggleQuery: '/terms?lang=zh-CN',
+    }),
+    zh: Object.freeze({
+      title: 'Vivari 服务条款',
+      lead: '面向独立 Vivari 浏览器工作台与预览运行时的中立服务条款。',
+      s1Title: '1. 浏览器本地执行沙盒',
+      s1Body: 'Vivari 在浏览器本地隔离环境与按 clientId 路由的预览 Service Worker 中运行工作区代码与实时预览。',
+      s2Title: '2. 合理使用',
+      s2Body: '禁止利用 Vivari 绕过同源隔离、探测未授权主机、分发恶意代码或实施滥用性自动化行为。',
+      s3Title: '3. 导出与责任边界',
+      s3Body: '您对其在 Vivari 工作台中编写、运行和导出的项目内容承担相应责任。',
+      backToStudio: '返回 Vivari 工作台',
+      siblingLabel: '隐私政策',
+      siblingPath: '/privacy',
+      langToggleLabel: 'EN',
+      langToggleQuery: '/terms?lang=en',
+    }),
+  }),
+  privacy: Object.freeze({
+    en: Object.freeze({
+      title: 'Vivari Privacy Policy',
+      lead: 'Local-first privacy disclosure for the Vivari Studio and isolated preview worker.',
+      s1Title: '1. Local-First Workspace Storage',
+      s1Body: 'Project files, terminal state, and preview bindings stay in your browser-local kernel unless you explicitly connect an external host.',
+      s2Title: '2. Minimal Locale Preference',
+      s2Body: 'When you switch languages via ?lang=, Vivari sets an optional aiapp_locale cookie solely to remember your preferred UI language.',
+      s3Title: '3. Zero Third-Party Tracking',
+      s3Body: 'Vivari legal and shell pages ship zero third-party analytics or advertising trackers.',
+      backToStudio: 'Return to Vivari Studio',
+      siblingLabel: 'Terms of Service',
+      siblingPath: '/terms',
+      langToggleLabel: '中文',
+      langToggleQuery: '/privacy?lang=zh-CN',
+    }),
+    zh: Object.freeze({
+      title: 'Vivari 隐私政策',
+      lead: '面向 Vivari 工作台与隔离预览 Worker 的本地优先隐私说明。',
+      s1Title: '1. 本地优先的工作区存储',
+      s1Body: '除非您主动连接外部宿主，否则项目文件、终端状态与预览绑定均保存在浏览器本地内核中。',
+      s2Title: '2. 最小化语言偏好',
+      s2Body: '当您通过 ?lang= 切换语言时，Vivari 仅写入用于记忆界面语言偏好的 aiapp_locale Cookie。',
+      s3Title: '3. 零第三方追踪',
+      s3Body: 'Vivari 静态外壳与法律文档页面不包含任何第三方统计或广告追踪脚本。',
+      backToStudio: '返回 Vivari 工作台',
+      siblingLabel: '服务条款',
+      siblingPath: '/terms',
+      langToggleLabel: 'EN',
+      langToggleQuery: '/privacy?lang=en',
+    }),
+  }),
+});
+
+export function buildLegalPage(doc: VivariLegalDoc, locale: VivariShellLocale): string {
+  const copy = VIVARI_LEGAL_COPY[doc][locale];
+  const lang = escapeHtml(locale);
+  const text = (value: string): string => escapeHtml(value);
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${text(copy.title)}</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.55rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}.vivari-legal{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:0.88rem}</style>
+</head>
+<body>
+<main>
+<div class="vivari-head"><h1>${text(copy.title)}</h1><a class="lang-pill" href="${text(copy.langToggleQuery)}" data-testid="vivari-lang-toggle">${text(copy.langToggleLabel)}</a></div>
+<p class="lead">${text(copy.lead)}</p>
+<section><h2>${text(copy.s1Title)}</h2><p>${text(copy.s1Body)}</p></section>
+<section><h2>${text(copy.s2Title)}</h2><p>${text(copy.s2Body)}</p></section>
+<section><h2>${text(copy.s3Title)}</h2><p>${text(copy.s3Body)}</p></section>
+<nav class="vivari-legal" aria-label="Legal">
+  <a href="/studio/">${text(copy.backToStudio)}</a>
+  <a href="${text(copy.siblingPath)}">${text(copy.siblingLabel)}</a>
+</nav>
 </main>
 </body>
 </html>

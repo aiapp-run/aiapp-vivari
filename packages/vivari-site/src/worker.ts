@@ -3,7 +3,7 @@ import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_
 import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
 import { buildPreviewLauncherScript, PREVIEW_LAUNCHER_SCRIPT_PATH } from './preview-launcher-script.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
-import { buildEmbedShell, buildStudioShell, normalizeShellLocaleTag, resolveShellLocale } from './shells.ts';
+import { buildEmbedShell, buildLegalPage, buildStudioShell, normalizeShellLocaleTag, resolveShellLocale } from './shells.ts';
 
 export interface VivariSiteEnv {
   readonly VIVARI_EMBED_ALLOWED_ORIGINS?: unknown;
@@ -56,6 +56,20 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   };
   if (pathname === '/' || pathname === '/studio' || pathname.startsWith('/studio/')) {
     return withHeaders(bodyFor(buildStudioShell(locale)), 200, queryLocaleHeaders({ ...VIVARI_HEADER_POLICY.studio, 'content-type': 'text/html; charset=utf-8' }));
+  }
+  if (pathname === '/terms' || pathname === '/privacy') {
+    const doc = pathname === '/terms' ? 'terms' : 'privacy';
+    return withHeaders(
+      bodyFor(buildLegalPage(doc, locale)),
+      200,
+      queryLocaleHeaders({
+        ...VIVARI_HEADER_POLICY.baseline,
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        'x-frame-options': 'DENY',
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'public, max-age=300',
+      }),
+    );
   }
   if (pathname === '/embed' || pathname.startsWith('/embed/')) {
     const allowedOrigins = parseEmbedAllowedOrigins(env?.[EMBED_ALLOWED_ORIGINS_VAR]);

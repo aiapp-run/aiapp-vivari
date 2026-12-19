@@ -1102,4 +1102,42 @@ describe('/embed/bridge.js payload behavior', () => {
 
     assert.equal(resolveShellLocale(undefined, undefined, 'aiapp_locale=invalid; aiapp_locale=zh-CN'), 'zh');
   });
+
+  it('serves bilingual brand-neutral /terms and /privacy routes with strict CSP and studio footer links', async () => {
+    const studioHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/studio/`), NO_ENV).text();
+    assert.match(studioHtml, /href="\/terms"/);
+    assert.match(studioHtml, /href="\/privacy"/);
+
+    for (const path of ['/terms', '/privacy']) {
+      const enRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`), NO_ENV);
+      assert.equal(enRes.status, 200);
+      assert.equal(enRes.headers.get('x-frame-options'), 'DENY');
+      assert.equal(enRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(enRes.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+      const enHtml = await enRes.text();
+      assert.match(enHtml, /<html lang="en">/);
+      assert.equal(/<script\b/i.test(enHtml), false);
+      assert.equal(/\son\w+\s*=/i.test(enHtml), false);
+      assert.equal(/domon/i.test(enHtml), false);
+
+      const zhQueryRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}?lang=zh-CN`), NO_ENV);
+      assert.equal(zhQueryRes.status, 200);
+      assert.match(await zhQueryRes.text(), /<html lang="zh">/);
+
+      const zhHeaderRes = handleVivariSiteRequest(
+        new Request(`${ORIGIN}${path}`, { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } }),
+        NO_ENV,
+      );
+      assert.equal(zhHeaderRes.status, 200);
+      assert.match(await zhHeaderRes.text(), /<html lang="zh">/);
+
+      const headRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`, { method: 'HEAD' }), NO_ENV);
+      assert.equal(headRes.status, 200);
+      assert.equal(await headRes.text(), '');
+
+      const postRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`, { method: 'POST' }), NO_ENV);
+      assert.equal(postRes.status, 405);
+      assert.equal(postRes.headers.get('allow'), 'GET, HEAD');
+    }
+  });
 });
