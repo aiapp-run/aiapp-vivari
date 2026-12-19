@@ -57,6 +57,17 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   if (pathname === '/' || pathname === '/studio' || pathname.startsWith('/studio/')) {
     return withHeaders(bodyFor(buildStudioShell(locale)), 200, queryLocaleHeaders({ ...VIVARI_HEADER_POLICY.studio, 'content-type': 'text/html; charset=utf-8' }));
   }
+  if (pathname === '/robots.txt' || pathname === '/sitemap.xml') {
+    const isRobots = pathname === '/robots.txt';
+    const content = isRobots
+      ? `User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`
+      : `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${url.origin}/studio/</loc></url>\n  <url><loc>${url.origin}/terms</loc></url>\n  <url><loc>${url.origin}/privacy</loc></url>\n</urlset>\n`;
+    return withHeaders(bodyFor(content), 200, {
+      ...VIVARI_HEADER_POLICY.baseline,
+      'content-type': isRobots ? 'text/plain; charset=utf-8' : 'application/xml; charset=utf-8',
+      'cache-control': 'public, max-age=300',
+    });
+  }
   if (pathname === '/terms' || pathname === '/privacy') {
     const doc = pathname === '/terms' ? 'terms' : 'privacy';
     return withHeaders(
