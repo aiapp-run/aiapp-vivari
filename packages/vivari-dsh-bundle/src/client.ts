@@ -167,6 +167,7 @@ export function apply(ctx: unknown, config?: unknown): () => void {
       'section',
       {
         'data-testid': 'vivari-main-panel',
+        'aria-label': 'Vivari Preview',
         style: { position: 'relative', width: '100%', height: '100%', minHeight: '480px', overflow: 'hidden' },
       },
       createReactElement('iframe', {

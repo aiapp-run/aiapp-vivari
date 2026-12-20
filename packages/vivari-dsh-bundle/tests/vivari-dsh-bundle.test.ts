@@ -1591,3 +1591,38 @@ test('parseVivariOrigin accepts http://*.localhost zone origins and rejects non-
     reason: 'untrusted_origin',
   });
 });
+
+test('applyClient registers a main slot MainPanel with accessible section[aria-label] and iframe[title]', () => {
+  let mainComponent: (() => { type: string; props: Record<string, unknown> }) | null = null;
+  const dispose = applyClient(
+    {
+      slots: {
+        inject(_slot: string, factory: () => () => void) {
+          return factory();
+        },
+        register(descriptor: { readonly name: string }, component: unknown) {
+          if (descriptor.name === 'main') {
+            mainComponent = component as () => { type: string; props: Record<string, unknown> };
+          }
+          return () => {};
+        },
+      },
+    },
+    { vivariOrigin: ORIGIN, showInSidebar: false },
+  );
+  try {
+    if (mainComponent === null) {
+      assert.fail('expected main slot component to register');
+    }
+    const renderMain: () => { type: string; props: Record<string, unknown> } = mainComponent;
+    const mainEl = renderMain();
+    assert.equal(mainEl.type, 'section');
+    assert.equal(mainEl.props['data-testid'], 'vivari-main-panel');
+    assert.equal(mainEl.props['aria-label'], 'Vivari Preview');
+    const iframeEl = mainEl.props['children'] as { type: string; props: Record<string, unknown> };
+    assert.equal(iframeEl.type, 'iframe');
+    assert.equal(iframeEl.props['title'], 'Vivari Sandbox Preview');
+  } finally {
+    dispose();
+  }
+});
