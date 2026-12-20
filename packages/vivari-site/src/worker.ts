@@ -3,7 +3,7 @@ import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_
 import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
 import { buildPreviewLauncherScript, PREVIEW_LAUNCHER_SCRIPT_PATH } from './preview-launcher-script.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
-import { buildEmbedShell, buildLegalPage, buildStudioShell, normalizeShellLocaleTag, resolveShellLocale } from './shells.ts';
+import { buildEmbedShell, buildLegalPage, buildStudioShell, normalizeShellLocaleTag, readCookieShellLocale, resolveShellLocale } from './shells.ts';
 
 export interface VivariSiteEnv {
   readonly VIVARI_EMBED_ALLOWED_ORIGINS?: unknown;
@@ -39,10 +39,12 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   }
   const rawLangQuery = url.searchParams.get('lang') ?? url.searchParams.get('locale');
   const normalizedLangQuery = normalizeShellLocaleTag(rawLangQuery);
+  const rawCookie = request.headers.get('cookie');
+  const hasLocaleCookie = readCookieShellLocale(rawCookie) !== null;
   const locale = resolveShellLocale(
     normalizedLangQuery,
     request.headers.get('accept-language'),
-    request.headers.get('cookie'),
+    rawCookie,
   );
   const queryLocaleHeaders = (base: Readonly<Record<string, string>>): Record<string, string> => {
     const out: Record<string, string> = { ...base, vary: 'Accept-Language, Cookie' };
@@ -51,6 +53,8 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
       const domainAttr = url.hostname.endsWith('.aiapp.run') && url.hostname !== 'aiapp.run' ? '; Domain=.aiapp.run' : '';
       const secureAttr = url.protocol === 'https:' ? '; Secure' : '';
       out['set-cookie'] = `aiapp_locale=${canonical}; Path=/; SameSite=Lax; Max-Age=31536000${domainAttr}${secureAttr}`;
+      out['cache-control'] = 'private, no-store';
+    } else if (hasLocaleCookie) {
       out['cache-control'] = 'private, no-store';
     }
     return out;

@@ -26,7 +26,7 @@ export function normalizeShellLocaleTag(raw: unknown): VivariShellLocale | null 
   return null;
 }
 
-function readCookieShellLocale(rawCookie: unknown): VivariShellLocale | null {
+export function readCookieShellLocale(rawCookie: unknown): VivariShellLocale | null {
   if (typeof rawCookie !== 'string' || rawCookie.length === 0 || CONTROL_CHARS_RE.test(rawCookie)) return null;
   for (const part of rawCookie.split(';')) {
     const eqIdx = part.indexOf('=');

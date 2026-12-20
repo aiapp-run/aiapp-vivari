@@ -1155,6 +1155,16 @@ describe('/embed/bridge.js payload behavior', () => {
       assert.equal(zhHeaderRes.status, 200);
       assert.match(await zhHeaderRes.text(), /<html lang="zh">/);
 
+      const zhCookieRes = handleVivariSiteRequest(
+        new Request(`${ORIGIN}${path}`, { headers: { cookie: 'aiapp_locale=zh-CN' } }),
+        NO_ENV,
+      );
+      assert.equal(zhCookieRes.status, 200);
+      assert.equal(zhCookieRes.headers.get('cache-control'), 'private, no-store');
+      assert.equal(zhCookieRes.headers.get('set-cookie'), null);
+      assert.equal(zhCookieRes.headers.get('vary'), 'Accept-Language, Cookie');
+      assert.match(await zhCookieRes.text(), /<html lang="zh">/);
+
       const headRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`, { method: 'HEAD' }), NO_ENV);
       assert.equal(headRes.status, 200);
       assert.equal(await headRes.text(), '');
