@@ -52,7 +52,10 @@ function isValidPreviewOrigin(origin: string): boolean {
   try {
     const parsed = new URL(origin);
     const localHttp =
-      parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === 'localhost' ||
+        (parsed.hostname.endsWith('.localhost') && !parsed.hostname.startsWith('.') && !parsed.hostname.includes('..')));
     return parsed.origin === origin && (parsed.protocol === 'https:' || localHttp);
   } catch {
     return false;

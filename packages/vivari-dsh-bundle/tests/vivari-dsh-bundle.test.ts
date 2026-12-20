@@ -1580,3 +1580,14 @@ test('registerVivariPanelSlots and applyClient skip sidebar.panellist when showI
   assert.deepEqual(clientRegistered, ['main']);
   dispose();
 });
+
+test('parseVivariOrigin accepts http://*.localhost zone origins and rejects non-loopback http', () => {
+  assert.deepEqual(parseVivariOrigin('http://vivari.aiapp.localhost:19809'), {
+    ok: true,
+    value: 'http://vivari.aiapp.localhost:19809',
+  });
+  assert.deepEqual(parseVivariOrigin('http://evil.example:19809'), {
+    ok: false,
+    reason: 'untrusted_origin',
+  });
+});

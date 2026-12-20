@@ -75,8 +75,11 @@ function isSafeRequestId(value: unknown): value is string {
   return typeof value === 'string' && REQUEST_ID_RE.test(value);
 }
 
-// https:// for any host; http:// only for exact loopback hosts. Rejects
-// credentials, path/query/fragment, control characters, and trailing-dot
+const LOCALHOST_SUBDOMAIN_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.localhost$/i;
+
+// https:// for any host; http:// only for exact loopback hosts or RFC 6761 *.localhost.
+// Rejects credentials, path/query/fragment, control characters, and trailing-dot
 // hostnames (which browsers would resolve outside the intended origin).
 export function parseVivariOrigin(raw: unknown): ParseOutcome<string> {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048 || CONTROL_CHAR_RE.test(raw)) {
@@ -94,7 +97,9 @@ export function parseVivariOrigin(raw: unknown): ParseOutcome<string> {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fail('invalid_payload');
   if (parsed.protocol === 'http:') {
     const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
-    if (!loopback.has(parsed.hostname)) return fail('untrusted_origin');
+    if (!loopback.has(parsed.hostname) && !LOCALHOST_SUBDOMAIN_RE.test(parsed.hostname)) {
+      return fail('untrusted_origin');
+    }
   }
   if (parsed.username !== '' || parsed.password !== '') return fail('invalid_payload');
   if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') return fail('invalid_payload');

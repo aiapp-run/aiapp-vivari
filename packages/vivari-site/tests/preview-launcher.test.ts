@@ -413,4 +413,21 @@ describe('Vivari preview launcher', () => {
       { port: '3000', path: '/src/main.js', token: 'token-b' },
     ]);
   });
+
+  it('accepts http://*.localhost zone origins in launchPreview', () => {
+    const handle = launchPreview({
+      binding: { port: 5173, kernelToken: 'token-a' },
+      origin: 'http://vivari.aiapp.localhost:19809',
+      secureContext: true,
+      serviceWorker: {
+        register: () => new Promise(() => {}),
+        ready: new Promise(() => {}),
+      },
+      createIframe: () => ({ src: '', title: '', loading: 'eager' }),
+      mountIframe: () => {},
+      removeIframe: () => {},
+    });
+    assert.equal(handle.status.kind, 'registering');
+    handle.dispose();
+  });
 });

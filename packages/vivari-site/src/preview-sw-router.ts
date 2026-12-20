@@ -102,7 +102,11 @@ export function buildPreviewBootstrapUrl(
   }
   const localHttpOrigin =
     parsedOrigin.protocol === 'http:' &&
-    (parsedOrigin.hostname === '127.0.0.1' || parsedOrigin.hostname === 'localhost');
+    (parsedOrigin.hostname === '127.0.0.1' ||
+      parsedOrigin.hostname === 'localhost' ||
+      (parsedOrigin.hostname.endsWith('.localhost') &&
+        !parsedOrigin.hostname.startsWith('.') &&
+        !parsedOrigin.hostname.includes('..')));
   if (
     parsedOrigin.origin !== servingOrigin ||
     parsedOrigin.username !== '' ||
