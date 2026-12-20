@@ -1120,6 +1120,9 @@ describe('/embed/bridge.js payload behavior', () => {
     for (const path of ['/terms', '/privacy']) {
       const enRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`), NO_ENV);
       assert.equal(enRes.status, 200);
+      assert.equal(enRes.headers.get('cache-control'), 'public, max-age=300');
+      assert.equal(enRes.headers.get('vary'), 'Accept-Language, Cookie');
+      assert.equal(enRes.headers.get('set-cookie'), null);
       assert.equal(enRes.headers.get('link'), `<${ORIGIN}${path}>; rel="canonical"`);
       assert.equal(enRes.headers.get('x-frame-options'), 'DENY');
       assert.equal(enRes.headers.get('x-content-type-options'), 'nosniff');
@@ -1137,6 +1140,8 @@ describe('/embed/bridge.js payload behavior', () => {
 
       const zhQueryRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}?lang=zh-CN`), NO_ENV);
       assert.equal(zhQueryRes.status, 200);
+      assert.equal(zhQueryRes.headers.get('cache-control'), 'private, no-store');
+      assert.match(zhQueryRes.headers.get('set-cookie') ?? '', /^aiapp_locale=zh-CN;/);
       const zhHtml = await zhQueryRes.text();
       assert.match(zhHtml, /<html lang="zh">/);
       assert.ok(zhHtml.includes('href="/studio/?lang=zh-CN"'));

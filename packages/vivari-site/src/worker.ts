@@ -51,6 +51,7 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
       const domainAttr = url.hostname.endsWith('.aiapp.run') && url.hostname !== 'aiapp.run' ? '; Domain=.aiapp.run' : '';
       const secureAttr = url.protocol === 'https:' ? '; Secure' : '';
       out['set-cookie'] = `aiapp_locale=${canonical}; Path=/; SameSite=Lax; Max-Age=31536000${domainAttr}${secureAttr}`;
+      out['cache-control'] = 'private, no-store';
     }
     return out;
   };
