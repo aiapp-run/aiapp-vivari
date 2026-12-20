@@ -208,6 +208,22 @@ describe('Vivari preview launcher', () => {
     runInNewContext(launcherScript, pageSandbox);
     assert.match(statusElement.textContent, /runtime binding/i);
     assert.equal(runInNewContext('typeof globalThis.vivariPreview.start', pageSandbox), 'function');
+
+    const zhStatus = { textContent: '' };
+    const zhSandbox = {
+      location: { origin: ORIGIN },
+      navigator: { serviceWorker: null },
+      document: {
+        documentElement: { lang: 'zh-CN' },
+        querySelector(selector: string) {
+          if (selector === '[data-vivari-preview-status]') return zhStatus;
+          if (selector === '[data-vivari-preview-frame]') return frameTarget;
+          return null;
+        },
+      },
+    };
+    runInNewContext(launcherScript, zhSandbox);
+    assert.equal(zhStatus.textContent, '预览尚未就绪：运行时绑定不可用。');
   });
 
   it('drives the generated launcher script end to end through vivariPreview.start', async () => {

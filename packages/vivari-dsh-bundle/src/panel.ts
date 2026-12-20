@@ -42,7 +42,15 @@ export function buildVivariPanelEmbedUrl(vivariOrigin: unknown, nonce: string): 
   return buildEmbedUrl(model.embedOrigin, nonce);
 }
 
-export function registerVivariPanelSlots(ctx: VivariPanelSlotContext, components: VivariPanelComponents): void {
+export interface RegisterVivariPanelSlotsOptions {
+  readonly showInSidebar?: boolean;
+}
+
+export function registerVivariPanelSlots(
+  ctx: VivariPanelSlotContext,
+  components: VivariPanelComponents,
+  options: RegisterVivariPanelSlotsOptions = {},
+): void {
   ctx.effect(() =>
     ctx.slots.inject('main', () =>
       ctx.slots.register(
@@ -54,16 +62,18 @@ export function registerVivariPanelSlots(ctx: VivariPanelSlotContext, components
       ),
     ),
   );
-  ctx.effect(() =>
-    ctx.slots.inject('sidebar.panellist', () =>
-      ctx.slots.register(
-        {
-          name: 'sidebar.panellist',
-          id: VIVARI_PANEL_ID,
-          order: VIVARI_NAV_ORDER,
-        },
-        components.SidebarCell,
+  if (options.showInSidebar !== false) {
+    ctx.effect(() =>
+      ctx.slots.inject('sidebar.panellist', () =>
+        ctx.slots.register(
+          {
+            name: 'sidebar.panellist',
+            id: VIVARI_PANEL_ID,
+            order: VIVARI_NAV_ORDER,
+          },
+          components.SidebarCell,
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

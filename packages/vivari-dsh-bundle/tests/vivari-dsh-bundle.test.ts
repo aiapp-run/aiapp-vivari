@@ -1518,3 +1518,65 @@ test('bundle locales keep 1:1 en/zh key parity with non-empty values', () => {
     assert.equal((zh[key] ?? '').length > 0, true, `zh locale ${key} is empty`);
   }
 });
+
+test('all registered vivari tools declare DSH 0.3.0-rc.2 output { schema, render }', () => {
+  const registered: VivariDshToolDefinition[] = [];
+  registerVivariTools(
+    {
+      tools: {
+        register(tool: VivariDshToolDefinition) {
+          registered.push(tool);
+          return () => {};
+        },
+      },
+    },
+    makeStubBridge(),
+  );
+  assert.equal(registered.length, 4);
+  for (const tool of registered) {
+    assert.deepEqual(tool.output.schema, { type: 'object' });
+    const rendered = tool.output.render({}, { ok: true, tool: tool.name });
+    assert.deepEqual(rendered, [{ type: 'text', text: JSON.stringify({ ok: true, tool: tool.name }) }]);
+  }
+});
+
+test('registerVivariPanelSlots and applyClient skip sidebar.panellist when showInSidebar is false', () => {
+  const registered: Array<{ readonly name: string; readonly key?: string; readonly id?: string }> = [];
+  const ctx = {
+    effect(fn: () => () => void) {
+      fn();
+    },
+    slots: {
+      inject(_slot: 'main' | 'sidebar.panellist', factory: () => () => void) {
+        return factory();
+      },
+      register(descriptor: { readonly name: 'main' | 'sidebar.panellist'; readonly key?: string; readonly id?: string }) {
+        registered.push(descriptor);
+        return () => {};
+      },
+    },
+  };
+  registerVivariPanelSlots(ctx, { SidebarCell: () => null, MainPanel: () => null }, { showInSidebar: false });
+  assert.deepEqual(
+    registered.map((d) => d.name),
+    ['main'],
+  );
+
+  const clientRegistered: Array<string> = [];
+  const dispose = applyClient(
+    {
+      slots: {
+        inject(_slot: string, factory: () => () => void) {
+          return factory();
+        },
+        register(descriptor: { readonly name: string }) {
+          clientRegistered.push(descriptor.name);
+          return () => {};
+        },
+      },
+    },
+    { vivariOrigin: ORIGIN, showInSidebar: false },
+  );
+  assert.deepEqual(clientRegistered, ['main']);
+  dispose();
+});

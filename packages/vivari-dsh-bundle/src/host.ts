@@ -45,6 +45,13 @@ const volatileStringSchema = {
     return { type: 'string', meta: { volatile: true } };
   },
 };
+const volatileBooleanSchema = {
+  type: 'boolean',
+  meta: { volatile: true },
+  toJSON() {
+    return { type: 'boolean', meta: { volatile: true } };
+  },
+};
 export const Config = Object.assign(
   (input: unknown): Record<string, unknown> =>
     input !== null && typeof input === 'object' && !Array.isArray(input)
@@ -56,6 +63,7 @@ export const Config = Object.assign(
     dict: {
       vivariOrigin: volatileStringSchema,
       bridgeInstanceId: volatileStringSchema,
+      showInSidebar: volatileBooleanSchema,
     },
     '~standard': {
       version: 1,
@@ -76,6 +84,7 @@ export const Config = Object.assign(
         dict: {
           vivariOrigin: volatileStringSchema,
           bridgeInstanceId: volatileStringSchema,
+          showInSidebar: volatileBooleanSchema,
         },
       };
     },
@@ -103,6 +112,7 @@ export interface VivariDshBundleConfig {
   readonly bridgeInstanceId?: unknown;
   readonly bridgePort?: unknown;
   readonly supportsRunCommand?: unknown;
+  readonly showInSidebar?: unknown;
 }
 
 export type VivariOriginResolution =

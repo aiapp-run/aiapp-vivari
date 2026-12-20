@@ -178,12 +178,17 @@ export function apply(ctx: unknown, config?: unknown): () => void {
       }),
     );
 
+  const unwrappedShowInSidebar = unwrapSyncedConfigValue(Reflect.get(cfg, 'showInSidebar'));
+  const hasBrowserDom = typeof Reflect.get(globalThis, 'document') !== 'undefined';
+  const showInSidebar = hasBrowserDom ? unwrappedShowInSidebar === true : unwrappedShowInSidebar !== false;
+
   registerVivariPanelSlots(
     {
       effect: effectFn,
       slots,
     },
     { SidebarCell, MainPanel },
+    { showInSidebar },
   );
 
   let activeConnection: VivariIframeConnection | null = null;

@@ -2,8 +2,19 @@ import { previewLauncherLibraryScript } from './preview-launcher.ts';
 
 export const PREVIEW_LAUNCHER_SCRIPT_PATH = '/preview-launcher.js';
 
+const ZH_UNAVAILABLE_REASONS = Object.freeze({
+  'Preview is not ready because a runtime binding is unavailable.': '预览尚未就绪：运行时绑定不可用。',
+  'Preview is unavailable outside a secure browser context.': '当前非安全浏览器上下文，无法启用预览。',
+  'Preview is unavailable because Service Workers are unsupported.': '当前浏览器不支持 Service Worker，无法启用预览。',
+  'Preview is unavailable because the current origin is invalid.': '当前源无效，无法启用预览。',
+  'Preview is unavailable because the runtime binding is invalid.': '运行时绑定无效，无法启用预览。',
+  'Preview is unavailable because its activation timeout is invalid.': '预览激活超时配置无效，无法启用预览。',
+  'Preview launcher has been disposed.': '预览启动器已释放。',
+});
+
 const PREVIEW_LAUNCHER_PAGE_GLUE = `
 (() => {
+  const ZH_UNAVAILABLE_REASONS = ${JSON.stringify(ZH_UNAVAILABLE_REASONS)};
   const status = document.querySelector('[data-vivari-preview-status]');
   const target = document.querySelector('[data-vivari-preview-frame]');
   if (status === null || target === null) return;
@@ -30,7 +41,7 @@ const PREVIEW_LAUNCHER_PAGE_GLUE = `
       } else if (state.kind === 'ready') {
         status.textContent = isZh ? '预览已就绪。' : 'Preview is ready.';
       } else {
-        status.textContent = state.reason;
+        status.textContent = isZh ? (ZH_UNAVAILABLE_REASONS[state.reason] ?? state.reason) : state.reason;
       }
     },
   });

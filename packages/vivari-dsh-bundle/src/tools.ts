@@ -6,12 +6,28 @@ export const VIVARI_RUN_COMMAND_TOOL_NAME = 'vivari_run_command';
 export const VIVARI_PREVIEW_STATUS_TOOL_NAME = 'vivari_preview_status';
 export const VIVARI_READ_CONSOLE_TOOL_NAME = 'vivari_read_console';
 
+export interface VivariDshToolOutputBlock {
+  readonly type: string;
+  readonly text: string;
+}
+
+export interface VivariDshToolOutput {
+  readonly schema: Readonly<Record<string, unknown>>;
+  render(args: unknown, value: unknown): readonly VivariDshToolOutputBlock[];
+}
+
 export interface VivariDshToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly parameters: Readonly<Record<string, unknown>>;
+  readonly output: VivariDshToolOutput;
   readonly execute: (input: unknown) => Promise<unknown>;
 }
+
+export const createVivariJsonTextOutput = (): VivariDshToolOutput => ({
+  schema: { type: 'object' },
+  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+});
 
 export interface VivariDshToolRegistry {
   register(tool: VivariDshToolDefinition): () => void;
@@ -98,6 +114,7 @@ export function createVivariToolDefinitions(
           deletePaths: { type: 'array', maxItems: MAX_SYNC_DELETE_PATHS, items: { type: 'string' } },
         },
       },
+      output: createVivariJsonTextOutput(),
       execute: async (input: unknown) => {
         const parsed = parseSyncToolInput(input);
         try {
@@ -123,6 +140,7 @@ export function createVivariToolDefinitions(
           timeoutMs: { type: 'integer', minimum: 1000, maximum: 120_000 },
         },
       },
+      output: createVivariJsonTextOutput(),
       execute: async (input: unknown) => {
         const parsed = parseRunToolInput(input);
         try {
@@ -139,6 +157,7 @@ export function createVivariToolDefinitions(
       name: VIVARI_PREVIEW_STATUS_TOOL_NAME,
       description: 'Read the current Vivari preview state and URL.',
       parameters: { type: 'object', additionalProperties: false, properties: {} },
+      output: createVivariJsonTextOutput(),
       execute: async () => {
         try {
           return { ok: true, preview: await bridge.previewStatus() };
@@ -157,6 +176,7 @@ export function createVivariToolDefinitions(
           limit: { type: 'integer', minimum: 1, maximum: 500 },
         },
       },
+      output: createVivariJsonTextOutput(),
       execute: async (input: unknown) => {
         const record = toolInputRecord(VIVARI_READ_CONSOLE_TOOL_NAME, input);
         const parsed = parseConsoleLimit(record['limit']);
