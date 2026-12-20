@@ -9,6 +9,9 @@ export interface StartVivariSiteServerOptions {
   /** Raw `VIVARI_EMBED_ALLOWED_ORIGINS` value; falls back to the process
    * environment when omitted. Parsed fail-closed by the shared handler. */
   readonly embedAllowedOrigins?: string;
+  /** Trusted public origins (e.g. zone hostnames) allowed to override the local
+   * 127.0.0.1 bind origin when matching the incoming Host header. */
+  readonly publicOrigins?: readonly string[];
 }
 
 export interface VivariSiteServer {
@@ -97,9 +100,44 @@ function writeTextStatus(res: ServerResponse, status: number, body: string): voi
   res.end(body);
 }
 
-async function handleNodeRequest(req: IncomingMessage, res: ServerResponse, env: VivariSiteEnv, origin: string): Promise<void> {
+const SAFE_SEO_HOST_RE = /^[A-Za-z0-9.-]+(?::\d{1,5})?$/;
+
+export function resolveVivariRequestOrigin(
+  rawHost: string | undefined,
+  fallbackOrigin: string,
+  trustedOrigins: ReadonlySet<string>,
+): string {
+  const host = typeof rawHost === 'string' ? rawHost.trim() : '';
+  if (host.length === 0 || !SAFE_SEO_HOST_RE.test(host)) {
+    return fallbackOrigin;
+  }
+  for (const scheme of ['https', 'http'] as const) {
+    try {
+      const candidate = new URL(`${scheme}://${host}`).origin;
+      if (trustedOrigins.has(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // ignore invalid candidate
+    }
+  }
+  return fallbackOrigin;
+}
+
+async function handleNodeRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  env: VivariSiteEnv,
+  origin: string,
+  trustedOrigins: ReadonlySet<string>,
+): Promise<void> {
   try {
-    const request = nodeRequestToFetch(req, origin);
+    const requestOrigin = resolveVivariRequestOrigin(
+      typeof req.headers.host === 'string' ? req.headers.host : undefined,
+      origin,
+      trustedOrigins,
+    );
+    const request = nodeRequestToFetch(req, requestOrigin);
     if (request === null) {
       writeTextStatus(res, 400, 'Bad Request\n');
       return;
@@ -132,10 +170,22 @@ export async function startVivariSiteServer(options: StartVivariSiteServerOption
   }
   const embedAllowedOrigins = options.embedAllowedOrigins ?? process.env[EMBED_ALLOWED_ORIGINS_VAR];
   const env: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: embedAllowedOrigins };
+  const trustedOrigins = new Set<string>();
+  for (const rawPublicOrigin of options.publicOrigins ?? []) {
+    if (typeof rawPublicOrigin !== 'string' || rawPublicOrigin.trim().length === 0) continue;
+    try {
+      const parsed = new URL(rawPublicOrigin.trim());
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        trustedOrigins.add(parsed.origin);
+      }
+    } catch {
+      // ignore invalid public origin
+    }
+  }
 
   const originRef: { origin: string } = { origin: `http://127.0.0.1:${port}` };
   const server: Server = createServer((req, res) => {
-    void handleNodeRequest(req, res, env, originRef.origin);
+    void handleNodeRequest(req, res, env, originRef.origin, trustedOrigins);
   });
   server.headersTimeout = REQUEST_HEADERS_TIMEOUT_MS;
   server.requestTimeout = REQUEST_TIMEOUT_MS;

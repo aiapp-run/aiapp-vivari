@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { request as httpRequest } from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { connect, type Socket } from 'node:net';
 import { EMBED_ALLOWED_ORIGINS_VAR } from '../src/headers.ts';
-import { serveVivariRequest, startVivariSiteServer, type VivariSiteServer } from '../src/server.ts';
+import {
+  resolveVivariRequestOrigin,
+  serveVivariRequest,
+  startVivariSiteServer,
+  type VivariSiteServer,
+} from '../src/server.ts';
 import { handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
 import { parseTestPortBand, readTestPortBand } from './test-port-band.ts';
 
@@ -283,5 +289,64 @@ describe('fail-closed connection hygiene', () => {
     await server.close();
     await server.close();
     await assert.rejects(fetch(`${origin}/health`));
+  });
+
+  it('resolves trusted publicOrigins Host headers for /robots.txt and /sitemap.xml while ignoring untrusted hosts', async () => {
+    const trusted = new Set(['http://vivari.aiapp.localhost:19809']);
+    assert.equal(
+      resolveVivariRequestOrigin('vivari.aiapp.localhost:19809', 'http://127.0.0.1:19810', trusted),
+      'http://vivari.aiapp.localhost:19809',
+    );
+    assert.equal(
+      resolveVivariRequestOrigin('evil.example', 'http://127.0.0.1:19810', trusted),
+      'http://127.0.0.1:19810',
+    );
+    assert.equal(
+      resolveVivariRequestOrigin('evil.example/path', 'http://127.0.0.1:19810', trusted),
+      'http://127.0.0.1:19810',
+    );
+
+    const server = await startVivariSiteServer({
+      port: 0,
+      publicOrigins: ['http://vivari.aiapp.localhost:19809'],
+    });
+    const fetchWithHost = (path: string, host: string): Promise<{ status: number; text: string }> =>
+      new Promise((resolveReq, rejectReq) => {
+        const target = new URL(server.origin);
+        const req = httpRequest(
+          {
+            hostname: target.hostname,
+            port: Number(target.port),
+            path,
+            method: 'GET',
+            headers: { host },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () =>
+              resolveReq({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }),
+            );
+          },
+        );
+        req.on('error', rejectReq);
+        req.end();
+      });
+
+    try {
+      const robotsTrusted = await fetchWithHost('/robots.txt', 'vivari.aiapp.localhost:19809');
+      assert.equal(robotsTrusted.status, 200);
+      assert.match(robotsTrusted.text, /Sitemap: http:\/\/vivari\.aiapp\.localhost:19809\/sitemap\.xml/);
+
+      const sitemapTrusted = await fetchWithHost('/sitemap.xml', 'vivari.aiapp.localhost:19809');
+      assert.equal(sitemapTrusted.status, 200);
+      assert.match(sitemapTrusted.text, /<loc>http:\/\/vivari\.aiapp\.localhost:19809\/studio\/<\/loc>/);
+
+      const robotsUntrusted = await fetchWithHost('/robots.txt', 'evil.example');
+      assert.equal(robotsUntrusted.status, 200);
+      assert.match(robotsUntrusted.text, new RegExp(`Sitemap: ${server.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/sitemap\\.xml`));
+    } finally {
+      await server.close();
+    }
   });
 });
