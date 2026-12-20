@@ -241,15 +241,16 @@ describe('vivari-site worker routes', () => {
     assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
     assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'");
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.headers.get('x-frame-options'), null);
   });
 
   it('embeds the validated allowlist into frame-ancestors when configured', async () => {
-    const env: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: 'https://domon.ai, https://domon.aiapp.run,http://127.0.0.1:19690' };
+    const env: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: 'https://domon.ai, https://domon.aiapp.run,http://127.0.0.1:19690,http://domon.aiapp.localhost:19809' };
     const res = handleVivariSiteRequest(new Request(`${ORIGIN}/embed`), env);
     assert.equal(
       res.headers.get('content-security-policy'),
-      'frame-ancestors https://domon.ai https://domon.aiapp.run http://127.0.0.1:19690',
+      'frame-ancestors https://domon.ai https://domon.aiapp.run http://127.0.0.1:19690 http://domon.aiapp.localhost:19809',
     );
     const rejectingEnv: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: '*, https://*.aiapp.run, garbage://x' };
     const rejecting = handleVivariSiteRequest(new Request(`${ORIGIN}/embed`), rejectingEnv);
@@ -263,6 +264,8 @@ describe('vivari-site worker routes', () => {
     assert.equal(res.headers.get('service-worker-allowed'), '/');
     assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin');
     assert.equal(res.headers.get('cross-origin-embedder-policy'), 'require-corp');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.headers.get('cache-control'), 'no-store');
     const script = await res.text();
     assert.equal(script, buildPreviewServiceWorkerScript());
@@ -271,6 +274,19 @@ describe('vivari-site worker routes', () => {
     assert.ok(script.includes('vivari-preview-frame-bindings-v1'));
     assert.ok(script.includes('history.replaceState'));
     assert.equal(/node:/i.test(script), false);
+  });
+
+  it('serves 404 and 405 with explicit no-store and baseline security headers', () => {
+    const notFound = handleVivariSiteRequest(new Request(`${ORIGIN}/does-not-exist`), NO_ENV);
+    assert.equal(notFound.status, 404);
+    assert.equal(notFound.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(notFound.headers.get('cache-control'), 'no-store');
+    assert.equal(notFound.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(notFound.headers.get('referrer-policy'), 'no-referrer');
+
+    const methodNotAllowed = handleVivariSiteRequest(new Request(`${ORIGIN}/`, { method: 'POST' }), NO_ENV);
+    assert.equal(methodNotAllowed.status, 405);
+    assert.equal(methodNotAllowed.headers.get('cache-control'), 'no-store');
   });
 
   it('rejects non-GET/HEAD methods with 405 and Allow: GET, HEAD on every path', () => {
@@ -305,8 +321,16 @@ describe('vivari-site worker routes', () => {
 describe('parseEmbedAllowedOrigins', () => {
   it('accepts canonical https origins and explicit loopback http origins', () => {
     assert.deepEqual(
-      parseEmbedAllowedOrigins('https://domon.ai,https://domon.aiapp.run ,http://127.0.0.1:19690,http://localhost:3000'),
-      ['https://domon.ai', 'https://domon.aiapp.run', 'http://127.0.0.1:19690', 'http://localhost:3000'],
+      parseEmbedAllowedOrigins('https://domon.ai,https://domon.aiapp.run ,http://127.0.0.1:19690,http://localhost:3000,http://domon.aiapp.localhost:19809,http://domon.localhost:19809,http://dsh.aiapp.localhost:19809'),
+      [
+        'https://domon.ai',
+        'https://domon.aiapp.run',
+        'http://127.0.0.1:19690',
+        'http://localhost:3000',
+        'http://domon.aiapp.localhost:19809',
+        'http://domon.localhost:19809',
+        'http://dsh.aiapp.localhost:19809',
+      ],
     );
     assert.deepEqual(parseEmbedAllowedOrigins('https://domon.ai'), ['https://domon.ai']);
   });
@@ -344,6 +368,12 @@ describe('parseEmbedAllowedOrigins', () => {
       'http://127.0.0.1',
       'http://127.0.0.1:0',
       'http://127.0.0.1:99999',
+      'http://evil-localhost:3000',
+      'http://localhost.evil.com:3000',
+      'http://*.localhost:3000',
+      'http://domon.aiapp.localhost',
+      'http://-bad.localhost:3000',
+      'http://bad..localhost:3000',
       'https://domon.ai\n',
       'https://domon.ai,x',
     ]) {

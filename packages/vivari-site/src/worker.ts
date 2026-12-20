@@ -117,7 +117,11 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
       queryLocaleHeaders({ ...embedHeaders, 'content-type': 'text/html; charset=utf-8' }),
     );
   }
-  return withHeaders(bodyFor('Not Found\n'), 404, VIVARI_HEADER_POLICY.baseline);
+  return withHeaders(bodyFor('Not Found\n'), 404, {
+    ...VIVARI_HEADER_POLICY.baseline,
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+  });
 }
 
 export async function handleVivariSiteFetch(request: Request, env: VivariSiteEnv): Promise<Response> {

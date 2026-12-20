@@ -204,8 +204,17 @@ describe('embed-bridge wire parity with the DSH bundle', () => {
       parseEmbedSyncFiles({ type: 'sync-files', requestId: 'sync-0', files: [{ path: 'a.txt', content: 'x'.repeat(MAX_SYNC_FILE_BYTES + 1) }], deletePaths: [] }).ok,
       false,
     );
+    assert.equal(
+      parseEmbedSyncFiles({ type: 'sync-files', requestId: 'sync-0', files: [], deletePaths: [], extra: 1 }).ok,
+      false,
+    );
+    assert.equal(
+      parseEmbedSyncFiles({ type: 'sync-files', requestId: 'sync-0', files: [], deletePaths: ['a.txt', 'a.txt'] }).ok,
+      false,
+    );
     assert.equal(parseEmbedRunCommand({ type: 'run-command', requestId: 'run-0', command: 'npm', args: ['run', 'build'], timeoutMs: 1000 }).ok, true);
     assert.equal(parseEmbedRunCommand({ type: 'run-command', requestId: 'run-0', command: 'npm', args: ['run', 'build'], timeoutMs: 999 }).ok, false);
+    assert.equal(parseEmbedRunCommand({ type: 'run-command', requestId: 'run-0', command: 'npm', args: ['run', 'build'], timeoutMs: 1000, extra: 1 }).ok, false);
     assert.equal(isSafeRelativePath('src/main.ts'), true);
     assert.equal(isSafeRelativePath('.env'), false);
   });

@@ -150,6 +150,7 @@ export interface ParsedSyncFilesRequest {
 
 export function parseEmbedSyncFiles(raw: unknown): EmbedParseOutcome<ParsedSyncFilesRequest> {
   if (!isPlainEmbedRecord(raw) || hasForbiddenEmbedKeys(raw)) return embedFail('invalid_payload');
+  if (!exactKeys(raw, ['deletePaths', 'files', 'requestId', 'type'])) return embedFail('invalid_payload');
   const requestId = raw['requestId'];
   if (!isSafeRequestId(requestId)) return embedFail('invalid_request_id');
   const rawFiles = raw['files'];
@@ -172,6 +173,7 @@ export function parseEmbedSyncFiles(raw: unknown): EmbedParseOutcome<ParsedSyncF
   const deletePaths: string[] = [];
   for (const path of rawDeletes) {
     if (!isSafeRelativePath(path) || seenPaths.has(path)) return embedFail('unsafe_path');
+    seenPaths.add(path);
     deletePaths.push(path);
   }
   return embedOk({ requestId, files, deletePaths });
@@ -186,6 +188,7 @@ export interface ParsedRunCommandRequest {
 
 export function parseEmbedRunCommand(raw: unknown): EmbedParseOutcome<ParsedRunCommandRequest> {
   if (!isPlainEmbedRecord(raw) || hasForbiddenEmbedKeys(raw)) return embedFail('invalid_payload');
+  if (!exactKeys(raw, ['args', 'command', 'requestId', 'timeoutMs', 'type'])) return embedFail('invalid_payload');
   const requestId = raw['requestId'];
   if (!isSafeRequestId(requestId)) return embedFail('invalid_request_id');
   const command = raw['command'];

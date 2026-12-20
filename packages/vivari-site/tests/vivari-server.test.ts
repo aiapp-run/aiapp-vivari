@@ -345,6 +345,9 @@ describe('fail-closed connection hygiene', () => {
       const robotsUntrusted = await fetchWithHost('/robots.txt', 'evil.example');
       assert.equal(robotsUntrusted.status, 200);
       assert.match(robotsUntrusted.text, new RegExp(`Sitemap: ${server.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/sitemap\\.xml`));
+
+      const protocolRelative = await fetchWithHost('//evil.com/studio', 'vivari.aiapp.localhost:19809');
+      assert.equal(protocolRelative.status, 400);
     } finally {
       await server.close();
     }

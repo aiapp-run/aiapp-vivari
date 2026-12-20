@@ -65,7 +65,9 @@ function drainBoundedBody(req: IncomingMessage): Promise<BoundedBody> {
 
 function nodeRequestToFetch(req: IncomingMessage, origin: string): Request | null {
   const target = req.url ?? '';
-  if (!target.startsWith('/')) return null;
+  if (!target.startsWith('/') || target.startsWith('//') || /[\u0000-\u001f\u007f]/.test(target)) {
+    return null;
+  }
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -75,14 +77,23 @@ function nodeRequestToFetch(req: IncomingMessage, origin: string): Request | nul
     }
   }
   const method = (req.method ?? 'GET').toUpperCase();
-  return new Request(`${origin}${target}`, { method, headers });
+  try {
+    return new Request(`${origin}${target}`, { method, headers });
+  } catch {
+    return null;
+  }
 }
 
 async function writeNodeResponse(res: ServerResponse, response: Response): Promise<void> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string | string[]> = {};
   response.headers.forEach((value, name) => {
+    if (name === 'set-cookie') return;
     headers[name] = value;
   });
+  const setCookies = response.headers.getSetCookie?.() ?? [];
+  if (setCookies.length > 0) {
+    headers['set-cookie'] = setCookies;
+  }
   res.writeHead(response.status, headers);
   if (response.body === null) {
     res.end();
