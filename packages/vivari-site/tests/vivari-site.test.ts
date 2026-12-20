@@ -1107,18 +1107,27 @@ describe('/embed/bridge.js payload behavior', () => {
   });
 
   it('serves bilingual brand-neutral /terms and /privacy routes with strict CSP and studio footer links', async () => {
-    const studioHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/studio/`), NO_ENV).text();
+    const studioRes = handleVivariSiteRequest(new Request(`${ORIGIN}/studio/`), NO_ENV);
+    assert.equal(studioRes.headers.get('link'), `<${ORIGIN}/studio/>; rel="canonical"`);
+    const studioHtml = await studioRes.text();
     assert.match(studioHtml, /href="\/terms\?lang=en"/);
     assert.match(studioHtml, /href="\/privacy\?lang=en"/);
+    assert.ok(studioHtml.includes(`<link rel="canonical" href="${ORIGIN}/studio/">`));
+    assert.ok(studioHtml.includes(`<meta property="og:url" content="${ORIGIN}/studio/">`));
+    assert.ok(studioHtml.includes('<meta name="twitter:title"'));
+    assert.ok(studioHtml.includes('<meta name="twitter:description"'));
 
     for (const path of ['/terms', '/privacy']) {
       const enRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`), NO_ENV);
       assert.equal(enRes.status, 200);
+      assert.equal(enRes.headers.get('link'), `<${ORIGIN}${path}>; rel="canonical"`);
       assert.equal(enRes.headers.get('x-frame-options'), 'DENY');
       assert.equal(enRes.headers.get('x-content-type-options'), 'nosniff');
       assert.match(enRes.headers.get('content-security-policy') ?? '', /default-src 'none'/);
       const enHtml = await enRes.text();
       assert.match(enHtml, /<html lang="en">/);
+      assert.ok(enHtml.includes(`<link rel="canonical" href="${ORIGIN}${path}">`));
+      assert.ok(enHtml.includes(`<meta property="og:url" content="${ORIGIN}${path}">`));
       assert.ok(enHtml.includes('href="/studio/?lang=en"'));
       const enSiblingPath = path === '/terms' ? '/privacy?lang=en' : '/terms?lang=en';
       assert.ok(enHtml.includes(`href="${enSiblingPath}"`), `expected sibling link ${enSiblingPath}`);

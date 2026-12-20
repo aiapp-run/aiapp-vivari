@@ -55,7 +55,12 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
     return out;
   };
   if (pathname === '/' || pathname === '/studio' || pathname.startsWith('/studio/')) {
-    return withHeaders(bodyFor(buildStudioShell(locale)), 200, queryLocaleHeaders({ ...VIVARI_HEADER_POLICY.studio, 'content-type': 'text/html; charset=utf-8' }));
+    const canonicalUrl = `${url.origin}/studio/`;
+    return withHeaders(
+      bodyFor(buildStudioShell(locale, canonicalUrl)),
+      200,
+      queryLocaleHeaders({ ...VIVARI_HEADER_POLICY.studio, link: `<${canonicalUrl}>; rel="canonical"`, 'content-type': 'text/html; charset=utf-8' }),
+    );
   }
   if (pathname === '/robots.txt' || pathname === '/sitemap.xml') {
     const isRobots = pathname === '/robots.txt';
@@ -70,11 +75,13 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   }
   if (pathname === '/terms' || pathname === '/privacy') {
     const doc = pathname === '/terms' ? 'terms' : 'privacy';
+    const canonicalUrl = `${url.origin}/${doc}`;
     return withHeaders(
-      bodyFor(buildLegalPage(doc, locale)),
+      bodyFor(buildLegalPage(doc, locale, canonicalUrl)),
       200,
       queryLocaleHeaders({
         ...VIVARI_HEADER_POLICY.baseline,
+        link: `<${canonicalUrl}>; rel="canonical"`,
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         'x-frame-options': 'DENY',
         'content-type': 'text/html; charset=utf-8',
