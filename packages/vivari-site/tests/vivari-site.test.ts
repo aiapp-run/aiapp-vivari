@@ -108,6 +108,9 @@ describe('vivari-site worker routes', () => {
     }
     assert.match(studioEn, /Integrated IDE/);
     assert.match(studioZh, /集成 IDE/);
+    assert.match(studioEn, /<meta name="description" content="/);
+    assert.match(studioEn, /<meta property="og:title" content="Vivari Studio">/);
+    assert.match(studioZh, /<meta property="og:title" content="Vivari 工作台">/);
     assert.match(studioEn, /href="\/sw\.js"/);
     assert.match(studioZh, /href="\/sw\.js"/);
     assert.equal(embedEn.includes('<script type="module" src="/embed/bridge.js"></script>'), true);

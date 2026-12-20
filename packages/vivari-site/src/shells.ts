@@ -178,6 +178,11 @@ export function buildStudioShell(locale: VivariShellLocale): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="${text(copy.studioTagline)}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${text(copy.studioTitle)}">
+<meta property="og:description" content="${text(copy.studioTagline)}">
+<meta name="twitter:card" content="summary">
 <title>${text(copy.studioTitle)}</title>
 <style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.6rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}code{background:#1d242c;padding:0.1em 0.4em;border-radius:4px}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}.vivari-legal{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:0.85rem}noscript p{color:#d6a24a}[data-vivari-preview-frame] iframe{display:block;width:100%;min-height:36rem;border:0;background:#fff}</style>
 </head>
