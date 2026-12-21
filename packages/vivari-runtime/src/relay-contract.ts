@@ -26,23 +26,27 @@ export function browserDevelopmentRoute(path: string, prefix = browserDevelopmen
 }
 
 const DEFAULT_RELAY_JSON_MAX_BYTES = 8 * 1024 * 1024
+const MAX_RELAY_JSON_DEPTH = 64
 const FORBIDDEN_RELAY_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
 
 function hasForbiddenRelayKeys(root: unknown): boolean {
   const seen = new Set<object>()
-  const stack: unknown[] = [root]
+  const stack: Array<{ readonly value: unknown; readonly depth: number }> = [{ value: root, depth: 0 }]
   while (stack.length > 0) {
-    const current = stack.pop()
+    const entry = stack.pop()
+    if (entry === undefined) continue
+    if (entry.depth > MAX_RELAY_JSON_DEPTH) return true
+    const { value: current, depth } = entry
     if (typeof current !== 'object' || current === null) continue
     if (seen.has(current)) continue
     seen.add(current)
     if (Array.isArray(current)) {
-      for (const item of current) stack.push(item)
+      for (const item of current) stack.push({ value: item, depth: depth + 1 })
       continue
     }
     for (const key of Object.getOwnPropertyNames(current)) {
       if (FORBIDDEN_RELAY_KEYS.has(key)) return true
-      stack.push(Reflect.get(current, key))
+      stack.push({ value: Reflect.get(current, key), depth: depth + 1 })
     }
   }
   return false

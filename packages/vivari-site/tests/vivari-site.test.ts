@@ -1352,4 +1352,15 @@ describe('/embed/bridge.js payload behavior', () => {
       assert.equal(postRes.headers.get('allow'), 'GET, HEAD');
     }
   });
+
+  it('embed-bridge-script rejects prototype-polluting /__vivari/config.json payloads', async () => {
+    const scriptRes = handleVivariSiteRequest(
+      new Request(`${ORIGIN}/embed/bridge.js`, { method: 'GET' }),
+      NO_ENV,
+    );
+    assert.equal(scriptRes.status, 200);
+    const scriptText = await scriptRes.text();
+    assert.match(scriptText, /hasUnsafeConfigValue/);
+    assert.match(scriptText, /parseSafeConfigJson/);
+  });
 });

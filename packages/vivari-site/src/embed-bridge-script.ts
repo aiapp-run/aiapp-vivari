@@ -560,6 +560,37 @@ const EMBED_BRIDGE_GLUE = `(function () {
     return Promise.resolve();
   }
 
+  function hasUnsafeConfigValue(root) {
+    var stack = [{ value: root, depth: 0 }];
+    var seen = [];
+    while (stack.length > 0) {
+      var item = stack.pop();
+      if (item.depth > 64) return true;
+      var val = item.value;
+      if (!val || typeof val !== 'object') continue;
+      if (seen.indexOf(val) !== -1) continue;
+      seen.push(val);
+      if (Array.isArray(val)) {
+        for (var i = 0; i < val.length; i += 1) {
+          stack.push({ value: val[i], depth: item.depth + 1 });
+        }
+        continue;
+      }
+      var keys = Object.getOwnPropertyNames(val);
+      for (var k = 0; k < keys.length; k += 1) {
+        var key = keys[k];
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') return true;
+        stack.push({ value: val[key], depth: item.depth + 1 });
+      }
+    }
+    return false;
+  }
+
+  function parseSafeConfigJson(raw) {
+    var parsed = JSON.parse(raw);
+    return hasUnsafeConfigValue(parsed) ? null : parsed;
+  }
+
   function readBoundedConfigJson(res) {
     var rawLen = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null;
     if (rawLen !== null) {
@@ -581,7 +612,7 @@ const EMBED_BRIDGE_GLUE = `(function () {
         return reader.read().then(function (step) {
           if (step.done) {
             parts.push(decoder.decode());
-            return JSON.parse(parts.join(''));
+            return parseSafeConfigJson(parts.join(''));
           }
           if (step.value) {
             total += step.value.byteLength;
@@ -602,11 +633,13 @@ const EMBED_BRIDGE_GLUE = `(function () {
     if (typeof res.text === 'function') {
       return res.text().then(function (text) {
         if (typeof text !== 'string' || text.length > CONFIG_MAX_BYTES) return null;
-        return JSON.parse(text);
+        return parseSafeConfigJson(text);
       }).catch(function () { return null; });
     }
     if (typeof res.json === 'function') {
-      return res.json();
+      return res.json().then(function (val) {
+        return hasUnsafeConfigValue(val) ? null : val;
+      }).catch(function () { return null; });
     }
     return Promise.resolve(null);
   }

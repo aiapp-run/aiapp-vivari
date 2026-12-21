@@ -59,4 +59,6 @@ test('readBoundedRelayJson enforces Content-Length, stream cap, UTF-8, and proto
 
   await assert.rejects(() => readBoundedRelayJson(new Response(new Uint8Array([0xff, 0xfe]), { status: 200 }), 1024))
   await assert.rejects(() => readBoundedRelayJson(new Response('{"__proto__":{"admin":true}}', { status: 200 }), 1024), /prototype/)
+  const deepJson = `${'{"a":'.repeat(70)}1${'}'.repeat(70)}`
+  await assert.rejects(() => readBoundedRelayJson(new Response(deepJson, { status: 200 }), 4096), /prototype/)
 })
