@@ -536,6 +536,81 @@ const EMBED_BRIDGE_GLUE = `(function () {
   exposeBridge({ nonce: nonce });
   self.addEventListener('message', onWindowMessage);
 
+  var CONFIG_MAX_BYTES = 65536;
+
+  function isCanonicalHttpOrigin(origin) {
+    if (typeof origin !== 'string' || origin.length === 0 || origin.length > 256) return false;
+    try {
+      var parsed = new URL(origin);
+      return (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        parsed.username === '' &&
+        parsed.password === '' &&
+        parsed.origin === origin
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function cancelConfigBody(res) {
+    if (res && res.body && typeof res.body.cancel === 'function') {
+      return res.body.cancel().catch(function () {});
+    }
+    return Promise.resolve();
+  }
+
+  function readBoundedConfigJson(res) {
+    var rawLen = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null;
+    if (rawLen !== null) {
+      var trimmedLen = rawLen.trim();
+      if (!/^[0-9]+$/.test(trimmedLen)) {
+        return cancelConfigBody(res).then(function () { return null; });
+      }
+      var declared = Number(trimmedLen);
+      if (!Number.isSafeInteger(declared) || declared > CONFIG_MAX_BYTES) {
+        return cancelConfigBody(res).then(function () { return null; });
+      }
+    }
+    if (res.body && typeof res.body.getReader === 'function' && typeof TextDecoder === 'function') {
+      var reader = res.body.getReader();
+      var decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+      var total = 0;
+      var parts = [];
+      function pump() {
+        return reader.read().then(function (step) {
+          if (step.done) {
+            parts.push(decoder.decode());
+            return JSON.parse(parts.join(''));
+          }
+          if (step.value) {
+            total += step.value.byteLength;
+            if (total > CONFIG_MAX_BYTES) {
+              return reader.cancel().catch(function () {}).then(function () { return null; });
+            }
+            parts.push(decoder.decode(step.value, { stream: true }));
+          }
+          return pump();
+        });
+      }
+      return pump().catch(function () {
+        return reader.cancel().catch(function () {}).then(function () { return null; });
+      }).finally(function () {
+        reader.releaseLock();
+      });
+    }
+    if (typeof res.text === 'function') {
+      return res.text().then(function (text) {
+        if (typeof text !== 'string' || text.length > CONFIG_MAX_BYTES) return null;
+        return JSON.parse(text);
+      }).catch(function () { return null; });
+    }
+    if (typeof res.json === 'function') {
+      return res.json();
+    }
+    return Promise.resolve(null);
+  }
+
   var configSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
     ? AbortSignal.timeout(10000)
     : undefined;
@@ -547,16 +622,13 @@ const EMBED_BRIDGE_GLUE = `(function () {
         res.ok === false ||
         (typeof res.status === 'number' && (res.status < 200 || res.status >= 300))
       ) {
-        if (res && res.body && typeof res.body.cancel === 'function') {
-          res.body.cancel().catch(function () {});
-        }
-        return null;
+        return cancelConfigBody(res).then(function () { return null; });
       }
-      return res.json();
+      return readBoundedConfigJson(res);
     })
     .then(function (config) {
       if (!config || typeof config !== 'object' || config.protocol !== PROTOCOL || !Array.isArray(config.allowedParentOrigins)) return [];
-      return config.allowedParentOrigins.filter(function (origin) { return typeof origin === 'string'; });
+      return config.allowedParentOrigins.filter(isCanonicalHttpOrigin);
     })
     .catch(function () { return []; })
     .then(function (origins) {

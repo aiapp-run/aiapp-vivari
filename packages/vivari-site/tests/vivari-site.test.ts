@@ -1018,6 +1018,51 @@ describe('/embed/bridge.js payload behavior', () => {
     }
   });
 
+  it('bounds runtime-config.json reads, cancels oversized bodies, and filters non-canonical origins', async () => {
+    const script = buildEmbedBridgeScript();
+    let canceledOversized = false;
+    const stubOversized = createStubSelf(`https://vivari.aiapp.run/embed/?handshake=${'ab12cd34'.repeat(4)}`);
+    const oversizedFetch = async (): Promise<Response> => {
+      const stream = new ReadableStream<Uint8Array>({
+        cancel() {
+          canceledOversized = true;
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-length': String(70_000) },
+      });
+    };
+    new Function('self', 'fetch', script)(stubOversized, oversizedFetch);
+    await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+    assert.equal(canceledOversized, true);
+    const portBlocked = createStubPort();
+    stubOversized.dispatch({ origin: PARENT_ORIGIN, data: {}, ports: [portBlocked] });
+    assert.deepEqual(portBlocked.messages, []);
+
+    const stubMixedOrigins = createStubSelf(`https://vivari.aiapp.run/embed/?handshake=${'ab12cd34'.repeat(4)}`);
+    const mixedFetch = async (): Promise<Response> =>
+      Response.json({
+        protocol: 'vivari-embed/1',
+        allowedParentOrigins: [
+          'https://user:pass@dsh.aiapp.run',
+          `${PARENT_ORIGIN}/trailing`,
+          'javascript:alert(1)',
+          PARENT_ORIGIN,
+        ],
+      });
+    new Function('self', 'fetch', script)(stubMixedOrigins, mixedFetch);
+    await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+
+    const portEvil = createStubPort();
+    stubMixedOrigins.dispatch({ origin: `${PARENT_ORIGIN}/trailing`, data: {}, ports: [portEvil] });
+    assert.deepEqual(portEvil.messages, []);
+
+    const portGood = createStubPort();
+    stubMixedOrigins.dispatch({ origin: PARENT_ORIGIN, data: {}, ports: [portGood] });
+    assert.equal((portGood.messages[0] as { type?: string } | undefined)?.type, 'hello');
+  });
+
   it('renders synced index.html via srcdoc and cleans up preview frame on delete', async () => {
     const statusEl = { textContent: 'Runtime status: idle.' };
     const consoleEl = { textContent: '' };
