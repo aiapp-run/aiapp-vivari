@@ -63,13 +63,77 @@ function vivariKernelRequest(port, pathAndQuery) {
   });
 }
 
+const VIVARI_BOOTSTRAP_MAX_BYTES = 4 * 1024 * 1024;
+const VIVARI_BOOTSTRAP_TIMEOUT_MS = 15000;
+const VIVARI_FRAME_TIMEOUT_MS = 30000;
+
+function vivariTimeoutSignal(ms) {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(ms)
+    : undefined;
+}
+
+async function vivariCancelBody(res) {
+  if (res && res.body && typeof res.body.cancel === 'function') {
+    await res.body.cancel().catch(() => {});
+  }
+}
+
+async function vivariReadBoundedText(res, maxBytes) {
+  const rawLength = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null;
+  if (rawLength !== null) {
+    const trimmed = rawLength.trim();
+    if (!/^[0-9]+$/.test(trimmed)) {
+      await vivariCancelBody(res);
+      return null;
+    }
+    const declared = Number(trimmed);
+    if (!Number.isSafeInteger(declared) || declared > maxBytes) {
+      await vivariCancelBody(res);
+      return null;
+    }
+  }
+  if (!res.body || typeof res.body.getReader !== 'function' || typeof TextDecoder !== 'function') {
+    const text = await res.text();
+    const byteLen = typeof TextEncoder === 'function' ? new TextEncoder().encode(text).byteLength : text.length;
+    if (byteLen > maxBytes) return null;
+    return text;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  let totalBytes = 0;
+  const parts = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return parts.join('');
+  } catch {
+    await reader.cancel().catch(() => {});
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function vivariServeBootstrap(route) {
   let upstream;
   try {
+    const signal = vivariTimeoutSignal(VIVARI_BOOTSTRAP_TIMEOUT_MS);
     upstream = await fetch(vivariKernelRequest(route.port, vivariPathAndQueryOf(route.cleanUrl)), {
       headers: { 'x-vivari-kernel-token': route.kernelToken },
+      cache: 'no-store',
       redirect: 'manual',
       credentials: 'omit',
+      ...(signal !== undefined ? { signal } : {}),
     });
   } catch {
     return new Response('The Vivari preview kernel is unreachable.', {
@@ -77,7 +141,26 @@ async function vivariServeBootstrap(route) {
       headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
     });
   }
-  const html = await upstream.text();
+  if (
+    !upstream ||
+    String(upstream.type) === 'opaqueredirect' ||
+    upstream.ok === false ||
+    upstream.status < 200 ||
+    upstream.status >= 300
+  ) {
+    await vivariCancelBody(upstream);
+    return new Response('The Vivari preview kernel returned an invalid response.', {
+      status: 502,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  const html = await vivariReadBoundedText(upstream, VIVARI_BOOTSTRAP_MAX_BYTES);
+  if (html === null) {
+    return new Response('The Vivari preview kernel response exceeded the size limit.', {
+      status: 502,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
   const body = injectBootstrapStripScript(html, previewBootstrapStripScript(route.cleanUrl));
   const headers = new Headers();
   headers.set('content-type', 'text/html; charset=utf-8');
@@ -97,11 +180,16 @@ async function vivariServeFrameRequest(event, route) {
     void persistPreviewRouterState(vivariBindingsStore, vivariRouterState);
   }
   try {
+    const signal = vivariTimeoutSignal(VIVARI_FRAME_TIMEOUT_MS);
     const upstream = await fetch(new Request(VIVARI_VM_ORIGIN_BASE + String(route.port) + route.targetPathAndQuery, {
+      method: event.request.method === 'HEAD' ? 'HEAD' : 'GET',
       headers: { 'x-vivari-kernel-token': route.kernelToken },
       redirect: 'manual',
       credentials: 'omit',
-    }));
+    }), {
+      cache: 'no-store',
+      ...(signal !== undefined ? { signal } : {}),
+    });
     const headers = new Headers();
     for (const name of ['content-type', 'content-length', 'cache-control', 'location', 'accept-ranges', 'content-range']) {
       const value = upstream.headers.get(name);
@@ -109,7 +197,10 @@ async function vivariServeFrameRequest(event, route) {
     }
     headers.set('cache-control', 'no-store');
     const init = { status: upstream.status, statusText: upstream.statusText, headers };
-    if (event.request.method === 'HEAD') return new Response(null, init);
+    if (event.request.method === 'HEAD') {
+      await vivariCancelBody(upstream);
+      return new Response(null, init);
+    }
     return new Response(upstream.body, init);
   } catch {
     return new Response('The Vivari preview kernel is unreachable.', {

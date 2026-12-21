@@ -720,6 +720,109 @@ describe('generated preview service worker and library script', () => {
     assert.equal(/from\s+['"]node:/i.test(script), false);
     assert.equal(/import\s*\(\s*['"]node:/i.test(script), false);
   });
+
+  it('vivariServeBootstrap refuses non-OK/oversized upstreams and HEAD frame proxy cancels body', async () => {
+    const script = buildPreviewServiceWorkerScript();
+    const listeners = new Map<string, (event: unknown) => void>();
+    const fetchCalls: Array<{ cache: string | undefined; hasSignal: boolean }> = [];
+    let canceledCount = 0;
+    let mode: 'http-500' | 'oversized' | 'head-frame' = 'http-500';
+
+    const makeStreamResponse = (bodyText: string, status: number, extraHeaders: Record<string, string> = {}): Response => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(bodyText));
+          controller.close();
+        },
+        cancel() {
+          canceledCount += 1;
+        },
+      });
+      return new Response(stream, { status, headers: extraHeaders });
+    };
+
+    const stubSelf = {
+      location: { origin: ORIGIN },
+      clients: { matchAll: async () => [] },
+      addEventListener(type: string, fn: (event: unknown) => void) {
+        listeners.set(type, fn);
+      },
+    };
+    const stubCaches = {
+      open: async () => ({
+        match: async () => undefined,
+        put: async () => {},
+      }),
+    };
+    const stubFetch = async (_input: unknown, init?: RequestInit): Promise<Response> => {
+      fetchCalls.push({
+        cache: init?.cache,
+        hasSignal: init?.signal !== undefined && init?.signal !== null,
+      });
+      if (mode === 'http-500') {
+        return makeStreamResponse('upstream error', 500);
+      }
+      if (mode === 'oversized') {
+        return makeStreamResponse('<html></html>', 200, { 'content-length': String(5 * 1024 * 1024) });
+      }
+      return makeStreamResponse('head body', 200, { 'content-type': 'text/plain' });
+    };
+
+    new Function('self', 'caches', 'fetch', script)(stubSelf, stubCaches, stubFetch);
+    const fetchHandler = listeners.get('fetch');
+    assert.ok(fetchHandler);
+
+    const dispatchFetch = async (
+      request: { url: string; method: string; mode: string; destination: string },
+      clientId: string,
+      resultingClientId: string,
+    ): Promise<Response> => {
+      let responded: Promise<Response> | undefined;
+      fetchHandler({
+        request,
+        clientId,
+        resultingClientId,
+        respondWith(p: Promise<Response>) {
+          responded = p;
+        },
+      });
+      assert.ok(responded);
+      return await responded;
+    };
+
+    mode = 'http-500';
+    const r500 = await dispatchFetch(
+      { url: `${ORIGIN}/?__vv_port=5173&__vv_kernel=tok`, method: 'GET', mode: 'navigate', destination: 'document' },
+      '',
+      'client-1',
+    );
+    assert.equal(r500.status, 502);
+    assert.equal(canceledCount, 1);
+
+    mode = 'oversized';
+    const rOversized = await dispatchFetch(
+      { url: `${ORIGIN}/?__vv_port=5173&__vv_kernel=tok`, method: 'GET', mode: 'navigate', destination: 'document' },
+      '',
+      'client-2',
+    );
+    assert.equal(rOversized.status, 502);
+    assert.equal(canceledCount, 2);
+
+    mode = 'head-frame';
+    const rHead = await dispatchFetch(
+      { url: `${ORIGIN}/app.js`, method: 'HEAD', mode: 'cors', destination: 'script' },
+      'client-2',
+      '',
+    );
+    assert.equal(rHead.status, 200);
+    assert.equal(await rHead.text(), '');
+    assert.equal(canceledCount, 3);
+    assert.equal(fetchCalls.length, 3);
+    for (const call of fetchCalls) {
+      assert.equal(call.cache, 'no-store');
+      assert.equal(call.hasSignal, true);
+    }
+  });
 });
 
 describe('static zero-node: import graph and pstack hygiene over packages/vivari-site/src', () => {
