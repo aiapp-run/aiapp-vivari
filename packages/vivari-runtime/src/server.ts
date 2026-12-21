@@ -92,15 +92,48 @@ function previewHeaderPlugin(runtimeAssets: ReadonlySet<string>): Record<string,
   }
 }
 
+function isBlockedNormalizedPreviewPath(pathname: string): boolean {
+  const normalized = pathname.replaceAll('\\', '/')
+  if (normalized.startsWith('/@fs/') || normalized === '/@fs') return true
+  return normalized.split('/').some(part =>
+    part === '.git'
+    || part.startsWith('.env')
+    || part.startsWith('.dev.vars')
+    || /\.(?:pem|crt|key)$/i.test(part),
+  )
+}
+
+export function isBlockedEditorPreviewPath(rawUrl: string): boolean {
+  let pathname: string
+  try {
+    pathname = new URL(rawUrl, 'http://editor.invalid').pathname
+  } catch {
+    return true
+  }
+  if (isBlockedNormalizedPreviewPath(pathname)) return true
+  let current = pathname
+  for (let round = 0; round < 4; round += 1) {
+    if (!current.includes('%')) break
+    let next: string
+    try {
+      next = decodeURIComponent(current)
+    } catch {
+      return true
+    }
+    if (/[\x00-\x1f\x7f\\]/.test(next)) return true
+    if (next === current) break
+    current = next
+  }
+  if (current.includes('%')) return true
+  return isBlockedNormalizedPreviewPath(current)
+}
+
 function editorPreviewGuardPlugin(): Record<string, unknown> {
   return {
     name: 'dsh-vivari-editor-preview-guard',
     configurePreviewServer(server: { middlewares: { use(handler: (request: { url?: string }, response: { statusCode: number; end(value?: string): void }, next: () => void) => void): void } }) {
       server.middlewares.use((request, response, next) => {
-        const pathname = new URL(request.url ?? '/', 'http://editor.invalid').pathname
-        const privatePath = pathname.startsWith('/@fs/') || pathname.split('/').some(part => part === '.git'
-          || part.startsWith('.env') || part.startsWith('.dev.vars') || /\.(?:pem|crt|key)$/i.test(part))
-        if (privatePath) {
+        if (isBlockedEditorPreviewPath(request.url ?? '/')) {
           response.statusCode = 404
           response.end('Not found')
           return

@@ -142,6 +142,8 @@ describe('local HTTP parity over real TCP', () => {
     assert.equal(res.headers.get('cache-control'), 'no-store');
     const body = await res.text();
     assert.ok(body.includes("'vivari-embed/1'"));
+    assert.ok(body.includes("redirect: 'manual'"));
+    assert.ok(body.includes("opaqueredirect"));
     assert.equal(/node:/i.test(body), false);
     const head = await fetch(`${fixedServer.origin}/embed/bridge.js`, { method: 'HEAD' });
     assert.equal(head.status, 200);
@@ -348,6 +350,37 @@ describe('fail-closed connection hygiene', () => {
 
       const protocolRelative = await fetchWithHost('//evil.com/studio', 'vivari.aiapp.localhost:19809');
       assert.equal(protocolRelative.status, 400);
+
+      const postLength = (contentLength: string): Promise<{ status: number; text: string }> =>
+        new Promise((resolveReq, rejectReq) => {
+          const target = new URL(server.origin);
+          const req = httpRequest(
+            {
+              hostname: target.hostname,
+              port: Number(target.port),
+              path: '/health',
+              method: 'POST',
+              headers: { 'content-length': contentLength },
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (c: Buffer) => chunks.push(c));
+              res.on('end', () =>
+                resolveReq({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }),
+              );
+            },
+          );
+          req.on('error', rejectReq);
+          req.end();
+        });
+
+      const unsafeLength = await postLength('9007199254740993');
+      assert.equal(unsafeLength.status, 400);
+      assert.equal(unsafeLength.text, 'Bad Request\n');
+
+      const tooLargeLength = await postLength('2097152');
+      assert.equal(tooLargeLength.status, 413);
+      assert.equal(tooLargeLength.text, 'Payload Too Large\n');
     } finally {
       await server.close();
     }

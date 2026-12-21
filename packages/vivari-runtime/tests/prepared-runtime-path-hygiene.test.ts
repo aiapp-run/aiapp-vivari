@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { vivariPreparationPaths } from '../src/prepared.ts'
+import { isBlockedEditorPreviewPath } from '../src/server.ts'
 
 const paths = vivariPreparationPaths()
 
@@ -66,4 +67,15 @@ test('the prepared Vivari runtime packs no builder home paths into receiver-boun
   }
   assert.equal(leaks.length, 0,
     `builder home path bytes are baked into the prepared runtime receiver inputs:\n${leaks.join('\n')}`)
+})
+
+test('isBlockedEditorPreviewPath rejects raw, percent-encoded, and malformed private paths', () => {
+  assert.equal(isBlockedEditorPreviewPath('/@fs/etc/passwd'), true)
+  assert.equal(isBlockedEditorPreviewPath('/%40fs/etc/passwd'), true)
+  assert.equal(isBlockedEditorPreviewPath('/%2eenv'), true)
+  assert.equal(isBlockedEditorPreviewPath('/%252eenv'), true)
+  assert.equal(isBlockedEditorPreviewPath('/%2egit/config'), true)
+  assert.equal(isBlockedEditorPreviewPath('/secret.pem'), true)
+  assert.equal(isBlockedEditorPreviewPath('/%ZZ'), true)
+  assert.equal(isBlockedEditorPreviewPath('/assets/index.js'), false)
 })

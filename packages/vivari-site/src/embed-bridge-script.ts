@@ -536,8 +536,24 @@ const EMBED_BRIDGE_GLUE = `(function () {
   exposeBridge({ nonce: nonce });
   self.addEventListener('message', onWindowMessage);
 
-  fetch(CONFIG_URL, { credentials: 'omit', cache: 'no-store' })
-    .then(function (res) { return res.json(); })
+  var configSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(10000)
+    : undefined;
+  fetch(CONFIG_URL, { credentials: 'omit', cache: 'no-store', redirect: 'manual', signal: configSignal })
+    .then(function (res) {
+      if (
+        !res ||
+        String(res.type) === 'opaqueredirect' ||
+        res.ok === false ||
+        (typeof res.status === 'number' && (res.status < 200 || res.status >= 300))
+      ) {
+        if (res && res.body && typeof res.body.cancel === 'function') {
+          res.body.cancel().catch(function () {});
+        }
+        return null;
+      }
+      return res.json();
+    })
     .then(function (config) {
       if (!config || typeof config !== 'object' || config.protocol !== PROTOCOL || !Array.isArray(config.allowedParentOrigins)) return [];
       return config.allowedParentOrigins.filter(function (origin) { return typeof origin === 'string'; });

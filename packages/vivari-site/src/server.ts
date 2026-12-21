@@ -41,25 +41,58 @@ export async function serveVivariRequest(request: Request, env: VivariSiteEnv): 
   }
 }
 
-type BoundedBody = { readonly kind: 'none' } | { readonly kind: 'drained' } | { readonly kind: 'too_large' };
+type BoundedBody =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'drained' }
+  | { readonly kind: 'too_large' }
+  | { readonly kind: 'invalid_length' };
 
 function drainBoundedBody(req: IncomingMessage): Promise<BoundedBody> {
   const method = (req.method ?? 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD') return Promise.resolve({ kind: 'none' });
+  const rawLength = req.headers['content-length'];
+  if (Array.isArray(rawLength)) {
+    req.pause();
+    return Promise.resolve({ kind: 'invalid_length' });
+  }
+  if (typeof rawLength === 'string' && rawLength.trim().length > 0) {
+    const trimmed = rawLength.trim();
+    const declared = Number(trimmed);
+    if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(declared)) {
+      req.pause();
+      return Promise.resolve({ kind: 'invalid_length' });
+    }
+    if (declared > REQUEST_BODY_MAX_BYTES) {
+      req.pause();
+      return Promise.resolve({ kind: 'too_large' });
+    }
+  }
   return new Promise((resolve) => {
     let total = 0;
     let settled = false;
+    const onData = (chunk: Buffer): void => {
+      total += chunk.byteLength;
+      if (total > REQUEST_BODY_MAX_BYTES) {
+        req.pause();
+        finish({ kind: 'too_large' });
+      }
+    };
+    const onEnd = (): void => finish({ kind: 'drained' });
+    const onError = (): void => finish({ kind: 'drained' });
+    const onClose = (): void => finish({ kind: 'drained' });
     const finish = (result: BoundedBody): void => {
       if (settled) return;
       settled = true;
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('close', onClose);
       resolve(result);
     };
-    req.on('data', (chunk: Buffer) => {
-      total += chunk.byteLength;
-      if (total > REQUEST_BODY_MAX_BYTES) finish({ kind: 'too_large' });
-    });
-    req.on('end', () => finish({ kind: 'drained' }));
-    req.on('error', () => finish({ kind: 'drained' }));
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('close', onClose);
   });
 }
 
@@ -154,6 +187,10 @@ async function handleNodeRequest(
       return;
     }
     const body = await drainBoundedBody(req);
+    if (body.kind === 'invalid_length') {
+      writeTextStatus(res, 400, 'Bad Request\n');
+      return;
+    }
     if (body.kind === 'too_large') {
       writeTextStatus(res, 413, 'Payload Too Large\n');
       return;
