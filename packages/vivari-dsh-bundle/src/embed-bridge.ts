@@ -157,12 +157,16 @@ class Bridge {
   }
 
   async runCommand(command: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<VivariRunCommandResult> {
+    const safeTimeoutMs =
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.min(Math.floor(timeoutMs), 300_000)
+        : this.requestTimeoutMs;
     // The outer request timeout runs past the embed-side execution timeout so
     // the runtime's own timeout surfaces as a result, while cancellation still
     // delivers a cancel-command on the wire.
     const payload = await this.request(
-      { type: 'run-command', requestId: this.nextId('run'), command, args, timeoutMs },
-      timeoutMs + 5_000,
+      { type: 'run-command', requestId: this.nextId('run'), command, args, timeoutMs: safeTimeoutMs },
+      safeTimeoutMs + 5_000,
       signal,
     );
     const parsed = parseRunCommandResult(payload);
@@ -190,6 +194,7 @@ class Bridge {
     this.port.removeEventListener('message', this.onMessage);
     for (const entry of this.pending.values()) {
       if (entry.timer !== null) clearTimeout(entry.timer);
+      entry.cleanupAbort?.();
       entry.reject(new VivariEmbedConnectionError('disposed'));
     }
     this.pending.clear();
@@ -204,11 +209,15 @@ class Bridge {
   }
 
   private request(payload: Readonly<{ type: string; requestId: string } & Record<string, unknown>>, timeoutMs?: number, signal?: AbortSignal): Promise<unknown> {
-    const effectiveTimeoutMs = timeoutMs ?? this.requestTimeoutMs;
+    const rawTimeoutMs = timeoutMs ?? this.requestTimeoutMs;
+    const effectiveTimeoutMs =
+      typeof rawTimeoutMs === 'number' && Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+        ? Math.min(Math.floor(rawTimeoutMs), 305_000)
+        : this.requestTimeoutMs;
     if (this.disposed) return Promise.reject(new VivariEmbedConnectionError('disposed'));
     if (!this.open) return Promise.reject(new VivariEmbedConnectionError('not_connected'));
     return new Promise((resolve, reject) => {
-      const entry: PendingRequest = { resolve, reject, timer: null };
+      const entry: PendingRequest = { resolve, reject, timer: null, cleanupAbort: null };
       this.pending.set(payload.requestId, entry);
       entry.timer = setTimeout(() => {
         this.dropPending(payload.requestId, new Error('vivari_embed: timed_out'));
@@ -225,8 +234,13 @@ class Bridge {
           return;
         }
         signal.addEventListener('abort', onAbort, { once: true });
+        entry.cleanupAbort = () => signal.removeEventListener('abort', onAbort);
       }
-      this.port.postMessage(payload);
+      try {
+        this.port.postMessage(payload);
+      } catch {
+        this.dropPending(payload.requestId, new VivariEmbedConnectionError('post_message_failed'));
+      }
     });
   }
 
@@ -234,6 +248,7 @@ class Bridge {
     const entry = this.pending.get(requestId);
     if (entry === undefined) return;
     if (entry.timer !== null) clearTimeout(entry.timer);
+    entry.cleanupAbort?.();
     this.pending.delete(requestId);
     entry.reject(error);
   }
@@ -242,6 +257,7 @@ class Bridge {
     const entry = this.pending.get(message.requestId);
     if (entry === undefined) return;
     if (entry.timer !== null) clearTimeout(entry.timer);
+    entry.cleanupAbort?.();
     this.pending.delete(message.requestId);
     if (message.ok) {
       entry.resolve(message.payload);
@@ -282,4 +298,5 @@ interface PendingRequest {
   readonly resolve: (payload: unknown) => void;
   readonly reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout> | null;
+  cleanupAbort: (() => void) | null;
 }

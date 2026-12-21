@@ -1626,3 +1626,31 @@ test('applyClient registers a main slot MainPanel with accessible section[aria-l
     dispose();
   }
 });
+
+test('createEmbedRuntimeBridge detaches AbortSignal listeners on completion and bounds invalid runCommand timeoutMs', async () => {
+  const [portA, portB] = createLinkedPorts();
+  const peer = createEmbedStub(portB, { nonce: NONCE, runDelayMs: 1 });
+  const bridge = createEmbedRuntimeBridge(portA, NONCE, { requestTimeoutMs: 2_000 });
+
+  let removedCount = 0;
+  const controller = new AbortController();
+  const originalRemove = controller.signal.removeEventListener.bind(controller.signal);
+  controller.signal.removeEventListener = ((
+    type: 'abort',
+    listener: (this: AbortSignal, ev: Event) => unknown,
+    options?: boolean | EventListenerOptions,
+  ) => {
+    if (type === 'abort') removedCount += 1;
+    return originalRemove(type, listener, options);
+  }) as typeof controller.signal.removeEventListener;
+
+  try {
+    await bridge.whenReady();
+    const res = await bridge.runCommand('echo', ['ok'], Number.NaN, controller.signal);
+    assert.equal(res.exitCode, 0);
+    assert.equal(removedCount, 1);
+  } finally {
+    bridge.dispose();
+    peer.stop();
+  }
+});
