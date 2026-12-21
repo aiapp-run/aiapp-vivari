@@ -35,7 +35,7 @@ const PLAIN_TEXT_HEADERS = Object.freeze({
  * messages, or filesystem paths. */
 export async function serveVivariRequest(request: Request, env: VivariSiteEnv): Promise<Response> {
   try {
-    return handleVivariSiteRequest(request, env);
+    return await handleVivariSiteRequest(request, env);
   } catch {
     return new Response('Internal Server Error\n', { status: 500, headers: { ...PLAIN_TEXT_HEADERS } });
   }
@@ -117,7 +117,11 @@ function nodeRequestToFetch(req: IncomingMessage, origin: string): Request | nul
   }
 }
 
-async function writeNodeResponse(res: ServerResponse, response: Response): Promise<void> {
+export async function writeNodeResponse(
+  res: ServerResponse,
+  response: Response,
+  method = 'GET',
+): Promise<void> {
   const headers: Record<string, string | string[]> = {};
   response.headers.forEach((value, name) => {
     if (name === 'set-cookie') return;
@@ -128,7 +132,13 @@ async function writeNodeResponse(res: ServerResponse, response: Response): Promi
     headers['set-cookie'] = setCookies;
   }
   res.writeHead(response.status, headers);
-  if (response.body === null) {
+  if (
+    response.body === null ||
+    method.toUpperCase() === 'HEAD' ||
+    response.status === 204 ||
+    response.status === 304
+  ) {
+    await response.body?.cancel().catch(() => {});
     res.end();
     return;
   }
@@ -196,7 +206,7 @@ async function handleNodeRequest(
       return;
     }
     const response = await serveVivariRequest(request, env);
-    await writeNodeResponse(res, response);
+    await writeNodeResponse(res, response, request.method);
   } catch {
     if (res.headersSent) {
       res.destroy();

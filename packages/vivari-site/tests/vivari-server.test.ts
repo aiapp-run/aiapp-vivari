@@ -7,6 +7,7 @@ import {
   resolveVivariRequestOrigin,
   serveVivariRequest,
   startVivariSiteServer,
+  writeNodeResponse,
   type VivariSiteServer,
 } from '../src/server.ts';
 import { handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
@@ -383,6 +384,37 @@ describe('fail-closed connection hygiene', () => {
       assert.equal(tooLargeLength.text, 'Payload Too Large\n');
     } finally {
       await server.close();
+    }
+  });
+
+  it('writeNodeResponse cancels response body streams on HEAD and 304 without buffering', async () => {
+    for (const [method, status] of [
+      ['HEAD', 200],
+      ['GET', 304],
+    ] as const) {
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(new TextEncoder().encode('should-not-send'));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      let endedWithBody = false;
+      const fakeRes = {
+        writeHead() {},
+        end(chunk?: unknown) {
+          if (chunk !== undefined) endedWithBody = true;
+        },
+      };
+      const mockResponse =
+        status === 304
+          ? ({ status: 304, headers: new Headers(), body: stream } as unknown as Response)
+          : new Response(stream, { status });
+      await writeNodeResponse(fakeRes as never, mockResponse, method);
+      assert.equal(cancelled, true);
+      assert.equal(endedWithBody, false);
     }
   });
 });
