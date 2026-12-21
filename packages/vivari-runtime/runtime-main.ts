@@ -2,6 +2,7 @@ import { Vivari, resetVfs } from '@vivari/core'
 import { consumedLaunch } from './launch.ts'
 import { browserDevelopmentPreviewOrigin } from './runtime-config.ts'
 import { connectBrowserRuntime } from './runtime-client.ts'
+import { readBoundedRelayJson } from './src/relay-contract.ts'
 import { decodeRuntimeSource, snapshotRuntimeSource } from './src/runtime-source.ts'
 
 const status = document.createElement('p')
@@ -19,8 +20,11 @@ const request = async (operation: 'read' | 'cancel' | 'poll' | 'output' | 'compl
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(20_000),
   })
-  if (!response.ok) throw Error(`Computer connection failed (${response.status}); reconnect from DSH`)
-  return response.json()
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    throw Error(`Computer connection failed (${response.status}); reconnect from DSH`)
+  }
+  return readBoundedRelayJson(response)
 }
 window.addEventListener('pagehide', () => {
   lifetime.abort()

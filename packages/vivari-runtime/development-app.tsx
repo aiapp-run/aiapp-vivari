@@ -9,6 +9,7 @@ import type { FileTree } from '@/vv/controller'
 import { isCrossOriginIsolated } from '@vivari/core'
 import { isComputerSourceIgnoredPath, type ComputerProjectSnapshot } from './src/source-contract.ts'
 import { consumedLaunch, type VivariDevelopmentLaunch } from './launch'
+import { readBoundedRelayJson } from './src/relay-contract.ts'
 import { assertStudioSourceFilesComplete, readStudioSourceDirectory, readStudioSourceTree } from './src/studio-source.ts'
 import { connectBrowserRuntime } from './runtime-client'
 
@@ -51,7 +52,7 @@ async function request(launch: VivariDevelopmentLaunch, operation: 'read' | 'app
     headers, body: encodedBody, keepalive, signal: AbortSignal.timeout(20_000),
   })
   let payload: unknown
-  try { payload = await response.json() } catch { payload = undefined }
+  try { payload = await readBoundedRelayJson(response) } catch { payload = undefined }
   if (!response.ok) {
     const code = isRecord(payload) && typeof payload.error === 'string' ? payload.error : 'UNKNOWN'
     throw new SourceResponseError(response.status, code)

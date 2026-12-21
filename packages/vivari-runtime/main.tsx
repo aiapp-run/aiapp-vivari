@@ -48,10 +48,10 @@ function cancelLaunch(): void {
   if (!launch) return
   const url = new URL(`/api/dsh-browser-development/${encodeURIComponent(launch.owner)}/cancel`, launch.apiOrigin)
   void fetch(url, {
-    method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', keepalive: true,
+    method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', keepalive: true,
     headers: { Authorization: `Bearer ${launch.capability}` },
     signal: AbortSignal.timeout(20_000),
-  }).catch(() => undefined)
+  }).then(response => response.body?.cancel().catch(() => undefined)).catch(() => undefined)
 }
 
 const root = createRoot(document.getElementById('root')!)

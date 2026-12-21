@@ -24,3 +24,91 @@ export function browserDevelopmentRoute(path: string, prefix = browserDevelopmen
     && operation !== 'poll' && operation !== 'output' && operation !== 'complete') return undefined
   return { owner: match[1]!, operation }
 }
+
+const DEFAULT_RELAY_JSON_MAX_BYTES = 8 * 1024 * 1024
+const FORBIDDEN_RELAY_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+
+function hasForbiddenRelayKeys(root: unknown): boolean {
+  const seen = new Set<object>()
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const current = stack.pop()
+    if (typeof current !== 'object' || current === null) continue
+    if (seen.has(current)) continue
+    seen.add(current)
+    if (Array.isArray(current)) {
+      for (const item of current) stack.push(item)
+      continue
+    }
+    for (const key of Object.getOwnPropertyNames(current)) {
+      if (FORBIDDEN_RELAY_KEYS.has(key)) return true
+      stack.push(Reflect.get(current, key))
+    }
+  }
+  return false
+}
+
+export async function readBoundedRelayJson(
+  response: Response,
+  maxBytes: number = DEFAULT_RELAY_JSON_MAX_BYTES,
+): Promise<unknown> {
+  const rawLength = response.headers.get('content-length')
+  if (rawLength !== null) {
+    const trimmed = rawLength.trim()
+    if (!/^[0-9]+$/.test(trimmed)) {
+      await response.body?.cancel().catch(() => undefined)
+      throw Error('Invalid relay Content-Length header')
+    }
+    const declared = Number(trimmed)
+    if (!Number.isSafeInteger(declared)) {
+      await response.body?.cancel().catch(() => undefined)
+      throw Error('Invalid relay Content-Length header')
+    }
+    if (declared > maxBytes) {
+      await response.body?.cancel().catch(() => undefined)
+      throw Error('Relay response exceeds size limit')
+    }
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false })
+  let text: string
+  if (response.body === null) {
+    text = await response.text()
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw Error('Relay response exceeds size limit')
+    }
+  } else {
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value === undefined) continue
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          throw Error('Relay response exceeds size limit')
+        }
+        chunks.push(value)
+      }
+    } catch (error) {
+      await reader.cancel().catch(() => undefined)
+      throw error
+    } finally {
+      reader.releaseLock()
+    }
+    const merged = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      merged.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    text = decoder.decode(merged)
+  }
+  const parsed: unknown = JSON.parse(text)
+  if (hasForbiddenRelayKeys(parsed)) {
+    throw Error('Relay response contains forbidden prototype key')
+  }
+  return parsed
+}
