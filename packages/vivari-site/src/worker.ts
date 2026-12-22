@@ -224,6 +224,8 @@ export async function handleVivariSiteFetch(request: Request, env: VivariSiteEnv
   }));
   if (assetRes.status !== 404) {
     const headers = new Headers(VIVARI_HEADER_POLICY.baseline);
+    headers.set('cross-origin-embedder-policy', 'require-corp');
+    headers.set('cross-origin-opener-policy', 'same-origin');
     headers.set('cross-origin-resource-policy', 'same-origin');
     const contentType = assetRes.headers.get('content-type');
     if (contentType) {
