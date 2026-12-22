@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { connect, type Socket } from 'node:net';
 import { EMBED_ALLOWED_ORIGINS_VAR } from '../src/headers.ts';
@@ -416,5 +419,64 @@ describe('fail-closed connection hygiene', () => {
       assert.equal(cancelled, true);
       assert.equal(endedWithBody, false);
     }
+  });
+});
+
+describe('studioAssetsDir static bundle serving', () => {
+  let assetsDir = '';
+  let studioServer: VivariSiteServer;
+
+  before(async () => {
+    assetsDir = mkdtempSync(join(tmpdir(), 'vivari-studio-assets-'));
+    mkdirSync(join(assetsDir, 'assets'), { recursive: true });
+    writeFileSync(join(assetsDir, 'index.html'), '<!doctype html><html><body><div id="root">Vivari Studio Test</div></body></html>');
+    writeFileSync(join(assetsDir, 'sw.js'), 'self.__VV_PRECACHE__ = [];\n');
+    writeFileSync(join(assetsDir, 'assets', 'main.js'), 'export const studioReady = true;\n');
+    studioServer = await startVivariSiteServer({
+      port: 0,
+      embedAllowedOrigins: ALLOWLIST,
+      studioAssetsDir: assetsDir,
+    });
+  });
+
+  after(async () => {
+    await studioServer.close();
+    rmSync(assetsDir, { recursive: true, force: true });
+  });
+
+  it('serves built Studio HTML on / and /studio/ with COOP/COEP and canonical headers', async () => {
+    for (const pathname of ['/', '/studio/']) {
+      const res = await fetch(`${studioServer.origin}${pathname}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin');
+      assert.equal(res.headers.get('cross-origin-embedder-policy'), 'require-corp');
+      assert.equal(res.headers.get('link'), `<${studioServer.origin}/studio/>; rel="canonical"`);
+      assert.match(await res.text(), /Vivari Studio Test/);
+    }
+  });
+
+  it('serves built /sw.js with Service-Worker-Allowed: / and static assets with immutable CORP headers', async () => {
+    const sw = await fetch(`${studioServer.origin}/sw.js`);
+    assert.equal(sw.status, 200);
+    assert.equal(sw.headers.get('service-worker-allowed'), '/');
+    assert.match(await sw.text(), /__VV_PRECACHE__/);
+
+    const js = await fetch(`${studioServer.origin}/assets/main.js`);
+    assert.equal(js.status, 200);
+    assert.equal(js.headers.get('cross-origin-resource-policy'), 'same-origin');
+    assert.equal(js.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.match(await js.text(), /studioReady/);
+  });
+
+  it('rejects path traversal and preserves /health and /embed/ builtin routes', async () => {
+    const traversal = await fetch(`${studioServer.origin}/..%2fetc/passwd`);
+    assert.ok(traversal.status === 403 || traversal.status === 404);
+
+    const health = await fetch(`${studioServer.origin}/health`);
+    assert.equal(health.status, 200);
+
+    const embed = await fetch(`${studioServer.origin}/embed/`);
+    assert.equal(embed.status, 200);
+    assert.equal(embed.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
   });
 });

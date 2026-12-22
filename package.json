@@ -17,6 +17,7 @@
   },
   "scripts": {
     "build": "pnpm --dir packages/vivari-dsh-bundle run build",
+    "build:studio": "node scripts/build-studio.mjs",
     "typecheck": "tsc --noEmit",
     "prepare:vivari": "node --experimental-transform-types packages/vivari-runtime/src/prepare.ts",
     "verify:vivari": "node --experimental-transform-types --test --test-concurrency=1 packages/vivari-runtime/tests/*.test.ts && node --experimental-transform-types packages/vivari-runtime/check.ts",

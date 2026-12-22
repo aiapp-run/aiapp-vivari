@@ -1,6 +1,83 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
 import { EMBED_ALLOWED_ORIGINS_VAR, baselineSecurityHeaders } from './headers.ts';
-import { handleVivariSiteRequest, type VivariSiteEnv } from './worker.ts';
+import { handleVivariSiteFetch, type StudioAssetsFetcher, type VivariSiteEnv } from './worker.ts';
+
+const STUDIO_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.map': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.tar': 'application/x-tar',
+  '.gz': 'application/gzip',
+  '.whl': 'application/zip',
+  '.zip': 'application/zip',
+  '.bin': 'application/octet-stream',
+};
+
+function createLocalStudioAssetsFetcher(rootDir: string): StudioAssetsFetcher {
+  const resolvedRoot = realpathSync(resolve(rootDir));
+  return {
+    async fetch(request: Request): Promise<Response> {
+      let decodedPathname: string;
+      try {
+        decodedPathname = decodeURIComponent(new URL(request.url).pathname);
+      } catch {
+        return new Response('Bad Request\n', { status: 400 });
+      }
+      if (decodedPathname.includes('\0')) {
+        return new Response('Bad Request\n', { status: 400 });
+      }
+      const normalizedPath = decodedPathname === '/' ? '/index.html' : decodedPathname;
+      const relPath = normalizedPath.replace(/^\/+/, '');
+      const candidate = resolve(resolvedRoot, relPath);
+      if (candidate !== resolvedRoot && !candidate.startsWith(resolvedRoot + sep)) {
+        return new Response('Forbidden\n', { status: 403 });
+      }
+      if (!existsSync(candidate)) {
+        return new Response('Not Found\n', { status: 404 });
+      }
+      let stat;
+      try {
+        stat = lstatSync(candidate);
+      } catch {
+        return new Response('Not Found\n', { status: 404 });
+      }
+      if (!stat.isFile()) {
+        return new Response('Not Found\n', { status: 404 });
+      }
+      let realTarget: string;
+      try {
+        realTarget = realpathSync(candidate);
+      } catch {
+        return new Response('Not Found\n', { status: 404 });
+      }
+      if (realTarget !== resolvedRoot && !realTarget.startsWith(resolvedRoot + sep)) {
+        return new Response('Forbidden\n', { status: 403 });
+      }
+      const body = await readFile(realTarget);
+      const mime = STUDIO_MIME_TYPES[extname(realTarget).toLowerCase()] ?? 'application/octet-stream';
+      return new Response(body, {
+        status: 200,
+        headers: {
+          'content-type': mime,
+        },
+      });
+    },
+  };
+}
 
 export interface StartVivariSiteServerOptions {
   /** Explicit fixed port inside the seat/dev allocation, or 0 for an
@@ -12,6 +89,9 @@ export interface StartVivariSiteServerOptions {
   /** Trusted public origins (e.g. zone hostnames) allowed to override the local
    * 127.0.0.1 bind origin when matching the incoming Host header. */
   readonly publicOrigins?: readonly string[];
+  /** Built official Studio static bundle directory; serves `/`, `/studio/*`,
+   * `/sw.js`, and bundled assets when present. */
+  readonly studioAssetsDir?: string;
 }
 
 export interface VivariSiteServer {
@@ -35,7 +115,7 @@ const PLAIN_TEXT_HEADERS = Object.freeze({
  * messages, or filesystem paths. */
 export async function serveVivariRequest(request: Request, env: VivariSiteEnv): Promise<Response> {
   try {
-    return await handleVivariSiteRequest(request, env);
+    return await handleVivariSiteFetch(request, env);
   } catch {
     return new Response('Internal Server Error\n', { status: 500, headers: { ...PLAIN_TEXT_HEADERS } });
   }
@@ -227,7 +307,12 @@ export async function startVivariSiteServer(options: StartVivariSiteServerOption
     throw new Error('The Vivari site server requires a port between 0 and 65535.');
   }
   const embedAllowedOrigins = options.embedAllowedOrigins ?? process.env[EMBED_ALLOWED_ORIGINS_VAR];
-  const env: VivariSiteEnv = { [EMBED_ALLOWED_ORIGINS_VAR]: embedAllowedOrigins };
+  const env: VivariSiteEnv = {
+    [EMBED_ALLOWED_ORIGINS_VAR]: embedAllowedOrigins,
+    ...(options.studioAssetsDir && existsSync(options.studioAssetsDir)
+      ? { ASSETS: createLocalStudioAssetsFetcher(options.studioAssetsDir) }
+      : {}),
+  };
   const trustedOrigins = new Set<string>();
   for (const rawPublicOrigin of options.publicOrigins ?? []) {
     if (typeof rawPublicOrigin !== 'string' || rawPublicOrigin.trim().length === 0) continue;
