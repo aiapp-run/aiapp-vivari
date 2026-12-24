@@ -429,9 +429,12 @@ describe('studioAssetsDir static bundle serving', () => {
   before(async () => {
     assetsDir = mkdtempSync(join(tmpdir(), 'vivari-studio-assets-'));
     mkdirSync(join(assetsDir, 'assets'), { recursive: true });
+    mkdirSync(join(assetsDir, 'vendor', 'depcache'), { recursive: true });
     writeFileSync(join(assetsDir, 'index.html'), '<!doctype html><html><body><div id="root">Vivari Studio Test</div></body></html>');
     writeFileSync(join(assetsDir, 'sw.js'), 'self.__VV_PRECACHE__ = [];\n');
     writeFileSync(join(assetsDir, 'assets', 'main.js'), 'export const studioReady = true;\n');
+    writeFileSync(join(assetsDir, 'vendor', 'depcache', 'index.json'), JSON.stringify({ 'npm:test': { asset: 'vendor/depcache/react-ts.bin', bytes: 4 } }));
+    writeFileSync(join(assetsDir, 'vendor', 'depcache', 'react-ts.bin'), new Uint8Array([1, 2, 3, 4]));
     studioServer = await startVivariSiteServer({
       port: 0,
       embedAllowedOrigins: ALLOWLIST,
@@ -478,5 +481,23 @@ describe('studioAssetsDir static bundle serving', () => {
     const embed = await fetch(`${studioServer.origin}/embed/`);
     assert.equal(embed.status, 200);
     assert.equal(embed.headers.get('document-isolation-policy'), 'isolate-and-require-corp');
+  });
+
+  it('serves /vendor/depcache/index.json and .bin snapshots with COEP/CORP headers', async () => {
+    const idx = await fetch(`${studioServer.origin}/vendor/depcache/index.json`);
+    assert.equal(idx.status, 200);
+    assert.equal(idx.headers.get('content-type'), 'application/json; charset=utf-8');
+    assert.equal(idx.headers.get('cross-origin-embedder-policy'), 'require-corp');
+    assert.equal(idx.headers.get('cross-origin-resource-policy'), 'same-origin');
+    const idxJson = await idx.json() as Record<string, { asset: string; bytes: number }>;
+    assert.equal(idxJson['npm:test']?.asset, 'vendor/depcache/react-ts.bin');
+
+    const bin = await fetch(`${studioServer.origin}/vendor/depcache/react-ts.bin`);
+    assert.equal(bin.status, 200);
+    assert.equal(bin.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(bin.headers.get('cross-origin-embedder-policy'), 'require-corp');
+    assert.equal(bin.headers.get('cross-origin-resource-policy'), 'same-origin');
+    const bytes = new Uint8Array(await bin.arrayBuffer());
+    assert.deepEqual([...bytes], [1, 2, 3, 4]);
   });
 });
