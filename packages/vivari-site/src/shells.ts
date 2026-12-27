@@ -411,7 +411,7 @@ export function buildDocsPage(locale: VivariShellLocale, canonicalUrl?: string):
 <section><h2>${text(isZh ? '2. 预览路由、嵌入式桥接与桌面推荐' : '2. Preview Routing, Embed Bridge & Viewport')}</h2><p>${text(isZh ? '开发服务器通过同源 Service Worker（/sw.js）按 clientId 路由隔离预览；代理或第三方宿主可通过 ' : 'Dev servers route through the same-origin Service Worker (/sw.js) isolated by clientId. Agents and external hosts can integrate via ')}<code>/embed/</code>${text(isZh ? ' 与 ' : ' and ')}<code>/embed/bridge.js</code>${text(isZh ? '（需允许的父源配置）。为获得最佳多窗格 IDE 与终端体验，建议在宽度 ≥ 1024px 的桌面浏览器中使用。' : ' (subject to allowed parent origin configuration). For the best multi-pane IDE and terminal experience, a desktop viewport (1024px+ width) is recommended.')}</p></section>
 <section><h2>${text(isZh ? '3. 开源组件归属' : '3. Open-Source Attributions')}</h2><p>${text(isZh ? 'Vivari 工作台集成了开源 ' : 'Vivari Studio bundles open-source components including ')}<a href="https://github.com/microsoft/monaco-editor/blob/main/LICENSE.txt" target="_blank" rel="noopener noreferrer">Monaco Editor (MIT)</a>${text(isZh ? ' 及浏览器本地 WASM/Node 运行时组件，完整许可说明见服务条款与仓库 THIRD_PARTY_NOTICES。' : ' and browser-local WASM/Node runtime shims; see Terms and repository THIRD_PARTY_NOTICES for full license attributions.')}</p></section>
 <nav aria-label="Docs navigation">
-  <a href="/?lang=${lang}">${text(isZh ? '打开 Vivari 工作台' : 'Open Vivari Studio')}</a>
+  <a href="/studio/?lang=${lang}">${text(isZh ? '打开 Vivari 工作台' : 'Open Vivari Studio')}</a>
   <a href="/terms?lang=${lang}">${text(isZh ? '服务条款' : 'Terms of Service')}</a>
   <a href="/privacy?lang=${lang}">${text(isZh ? '隐私政策' : 'Privacy Policy')}</a>
 </nav>

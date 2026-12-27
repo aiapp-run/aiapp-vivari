@@ -1399,5 +1399,30 @@ describe('/embed/bridge.js payload behavior', () => {
       },
     });
     assert.equal(oversizedRes.status, 502);
+
+    const studioAssetRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=en`), {
+      ASSETS: {
+        async fetch() {
+          return new Response('<!doctype html><html lang="en"><head></head><body><div id="root"></div></body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          });
+        },
+      },
+    });
+    assert.equal(studioAssetRes.status, 200);
+    const studioHtml = await studioAssetRes.text();
+    assert.ok(studioHtml.includes('bottom:30px'));
+    assert.ok(studioHtml.includes('href="/studio/?lang=zh-CN"'));
+
+    const docsHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/docs?lang=en`), NO_ENV).text();
+    assert.ok(docsHtml.includes('white-space:nowrap;flex-shrink:0'));
+    assert.ok(docsHtml.includes('/embed/bridge.js'));
+    assert.ok(docsHtml.includes('https://github.com/microsoft/monaco-editor/blob/main/LICENSE.txt'));
+    assert.ok(docsHtml.includes('href="/studio/?lang=en"'));
+
+    const sitemapXml = await handleVivariSiteRequest(new Request(`${ORIGIN}/sitemap.xml`), NO_ENV).text();
+    assert.ok(sitemapXml.includes(`<loc>${ORIGIN}/studio/</loc>`));
+    assert.equal(sitemapXml.includes(`<loc>${ORIGIN}/</loc>`), false);
   });
 });
