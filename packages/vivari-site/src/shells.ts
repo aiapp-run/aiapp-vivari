@@ -178,7 +178,7 @@ export function buildStudioShell(locale: VivariShellLocale, canonicalUrl?: strin
       ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">`
       : '';
   return `<!doctype html>
-<html lang="${lang}">
+<html lang="${locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -234,7 +234,7 @@ export function buildEmbedShell(locale: VivariShellLocale): string {
   const lang = escapeHtml(locale);
   const text = (value: string): string => escapeHtml(value);
   return `<!doctype html>
-<html lang="${lang}">
+<html lang="${locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -341,16 +341,115 @@ const VIVARI_LEGAL_COPY: Readonly<Record<VivariLegalDoc, Readonly<Record<VivariS
   }),
 });
 
-export function buildLegalPage(doc: VivariLegalDoc, locale: VivariShellLocale, canonicalUrl?: string): string {
-  const copy = VIVARI_LEGAL_COPY[doc][locale];
-  const lang = escapeHtml(locale);
+export interface VivariLegalDisclosureEnv {
+  readonly COMPLIANCE_HUB_ORIGIN?: string;
+  readonly OPERATOR_LEGAL_NAME?: string;
+  readonly OPERATOR_ADDRESS?: string;
+  readonly OPERATOR_SUPPORT_EMAIL?: string;
+}
+
+function readSafeVivariField(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > maxLen || CONTROL_CHARS_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+function safeVivariHubOrigin(raw: unknown): string | undefined {
+  const val = readSafeVivariField(raw, 256);
+  if (!val) return undefined;
+  try {
+    const parsed = new URL(val);
+    const isLoopback =
+      parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]';
+    if (
+      (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) ||
+      parsed.username !== '' ||
+      parsed.password !== ''
+    ) {
+      return undefined;
+    }
+    return parsed.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+export function buildDocsPage(locale: VivariShellLocale, canonicalUrl?: string): string {
+  const isZh = locale === 'zh';
+  const lang = isZh ? 'zh-CN' : 'en';
   const text = (value: string): string => escapeHtml(value);
+  const title = isZh ? 'Vivari 工作台 — 文档与运行时说明' : 'Vivari Studio — Documentation & Runtime';
+  const lead = isZh
+    ? '浏览器本地全栈 IDE、隔离预览 Service Worker 与免费本地执行说明。'
+    : 'Browser-local full-stack IDE, clientId-routed preview Service Worker, and local runtime notes.';
   const canonicalTags =
     canonicalUrl && canonicalUrl.trim() !== ''
-      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">`
+      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<link rel="alternate" hreflang="en" href="${text(`${canonicalUrl}?lang=en`)}">\n<link rel="alternate" hreflang="zh-CN" href="${text(`${canonicalUrl}?lang=zh-CN`)}">\n<meta property="og:url" content="${text(canonicalUrl)}">`
       : '';
   return `<!doctype html>
-<html lang="${lang}">
+<html lang="${locale}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="${text(lead)}">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${text(title)}">
+<meta property="og:description" content="${text(lead)}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="${text(title)}">
+<meta name="twitter:description" content="${text(lead)}">${canonicalTags}
+<title>${text(title)}</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4;line-height:1.65}main{max-width:48rem;margin:0 auto;padding:2.5rem 1.25rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.5rem;margin:0 0 .4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 .4rem}a{color:#7fb2ff}.lang-pill{font-size:.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}nav{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:.88rem}</style>
+</head>
+<body>
+<main>
+<div class="vivari-head"><h1>${text(title)}</h1><a class="lang-pill" href="/docs?lang=${isZh ? 'en' : 'zh-CN'}">${isZh ? 'EN' : '中文'}</a></div>
+<p class="lead">${text(lead)}</p>
+<section><h2>${text(isZh ? '1. 浏览器本地执行与定价说明' : '1. Browser-Local Execution & Pricing')}</h2><p>${text(isZh ? 'Vivari 工作台的所有代码编辑、终端命令与实时预览均运行在您的浏览器本地沙盒中（Cross-Origin Isolated），独立本地使用免费，不消耗云端计费积分。' : 'All editing, terminal commands, and live previews in Vivari Studio execute locally inside your browser sandbox (cross-origin isolated). Standalone browser-local execution is free and consumes zero cloud billing credits.')}</p></section>
+<section><h2>${text(isZh ? '2. 预览路由与桌面推荐' : '2. Preview Routing & Viewport Recommendation')}</h2><p>${text(isZh ? '开发服务器通过同源 Service Worker（/sw.js）按 clientId 路由隔离预览；为获得最佳多窗格 IDE 与终端体验，建议在宽度 ≥ 1024px 的桌面浏览器中使用。' : 'Dev servers route through the same-origin Service Worker (/sw.js) isolated by clientId. For the best multi-pane IDE and terminal experience, a desktop viewport (1024px+ width) is recommended.')}</p></section>
+<section><h2>${text(isZh ? '3. 开源组件归属' : '3. Open-Source Attributions')}</h2><p>${text(isZh ? 'Vivari 工作台集成了开源 Monaco 编辑器及浏览器本地 WASM/Node 运行时组件，完整许可说明见服务条款与仓库 THIRD_PARTY_NOTICES。' : 'Vivari Studio bundles open-source components including Monaco Editor and browser-local WASM/Node runtime shims; see Terms and repository THIRD_PARTY_NOTICES for license attributions.')}</p></section>
+<nav aria-label="Docs navigation">
+  <a href="/?lang=${lang}">${text(isZh ? '打开 Vivari 工作台' : 'Open Vivari Studio')}</a>
+  <a href="/terms?lang=${lang}">${text(isZh ? '服务条款' : 'Terms of Service')}</a>
+  <a href="/privacy?lang=${lang}">${text(isZh ? '隐私政策' : 'Privacy Policy')}</a>
+</nav>
+</main>
+</body>
+</html>
+`;
+}
+
+export function buildLegalPage(
+  doc: VivariLegalDoc,
+  locale: VivariShellLocale,
+  canonicalUrl?: string,
+  env?: VivariLegalDisclosureEnv,
+): string {
+  const copy = VIVARI_LEGAL_COPY[doc][locale];
+  const isZh = locale === 'zh';
+  const lang = isZh ? 'zh-CN' : 'en';
+  const text = (value: string): string => escapeHtml(value);
+  const operatorName = readSafeVivariField(env?.OPERATOR_LEGAL_NAME, 160);
+  const operatorAddress = readSafeVivariField(env?.OPERATOR_ADDRESS, 280);
+  const supportEmail = readSafeVivariField(env?.OPERATOR_SUPPORT_EMAIL, 254);
+  const hub = safeVivariHubOrigin(env?.COMPLIANCE_HUB_ORIGIN);
+  const effectiveLine = isZh ? '生效日期：2026-01-01' : 'Effective Date: 2026-01-01';
+  const operatorBody = isZh
+    ? `${operatorName ? `运营主体：${operatorName}${operatorAddress ? `（注册地址：${operatorAddress}）` : ''}。` : '运营主体：独立部署的 Vivari 工作台实例（由部署方负责运营与合规）。'}${supportEmail ? `客服与隐私/DMCA 联系邮箱：${supportEmail}。` : '如需隐私导出/删除（GDPR/CCPA/PIPL）或滥用举报，请联系当前部署方公示的支持渠道。'}本工作台包含 Monaco Editor 等开源组件，详见仓库第三方开源声明。`
+    : `${operatorName ? `Operating entity: ${operatorName}${operatorAddress ? ` (Address: ${operatorAddress})` : ''}. ` : 'Operating entity: Independently operated Vivari Studio deployment. '}${supportEmail ? `Support, privacy (GDPR/CCPA/PIPL), & DMCA contact: ${supportEmail}. ` : 'For privacy export/erasure (GDPR/CCPA/PIPL) or abuse reports, contact the deploying operator via its published support channel. '}Includes open-source components such as Monaco Editor; see repository third-party notices.`;
+  const hubBanner = hub
+    ? isZh
+      ? `<p class="hub-banner">完整平台商户披露、计费退款与合规中心：<a href="${text(`${hub}/${doc}?lang=zh`)}">${text(`${hub}/${doc}`)}</a></p>`
+      : `<p class="hub-banner">Full platform merchant, billing, refund, and compliance hub: <a href="${text(`${hub}/${doc}?lang=en`)}">${text(`${hub}/${doc}`)}</a></p>`
+    : '';
+  const canonicalTags =
+    canonicalUrl && canonicalUrl.trim() !== ''
+      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<link rel="alternate" hreflang="en" href="${text(`${canonicalUrl}?lang=en`)}">\n<link rel="alternate" hreflang="zh-CN" href="${text(`${canonicalUrl}?lang=zh-CN`)}">\n<link rel="alternate" hreflang="x-default" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">`
+      : '';
+  return `<!doctype html>
+<html lang="${locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -363,17 +462,21 @@ export function buildLegalPage(doc: VivariLegalDoc, locale: VivariShellLocale, c
 <meta name="twitter:title" content="${text(copy.title)}">
 <meta name="twitter:description" content="${text(copy.lead)}">${canonicalTags}
 <title>${text(copy.title)}</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4}main{max-width:46rem;margin:0 auto;padding:3rem 1.5rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.55rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}.vivari-legal{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:0.88rem}</style>
+<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4;line-height:1.65}main{max-width:48rem;margin:0 auto;padding:2.5rem 1.25rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.55rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}.meta{color:#7c90a5;font-size:.85rem;margin:-.3rem 0 1rem}.hub-banner{border:1px solid rgba(127,178,255,.4);background:rgba(59,130,246,.12);border-radius:10px;padding:.75rem 1rem;margin-bottom:1rem;font-size:.9rem}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none}.vivari-legal{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:0.88rem}</style>
 </head>
 <body>
 <main>
 <div class="vivari-head"><h1>${text(copy.title)}</h1><a class="lang-pill" href="${text(copy.langToggleQuery)}" data-testid="vivari-lang-toggle">${text(copy.langToggleLabel)}</a></div>
 <p class="lead">${text(copy.lead)}</p>
+<p class="meta">${text(effectiveLine)}</p>
+${hubBanner}
 <section><h2>${text(copy.s1Title)}</h2><p>${text(copy.s1Body)}</p></section>
 <section><h2>${text(copy.s2Title)}</h2><p>${text(copy.s2Body)}</p></section>
 <section><h2>${text(copy.s3Title)}</h2><p>${text(copy.s3Body)}</p></section>
+<section><h2>${text(isZh ? '4. 运营主体、数据权利（GDPR/PIPL）与开源归属' : '4. Operator, Data Rights (GDPR/PIPL) & Open-Source Notices')}</h2><p>${text(operatorBody)}</p></section>
 <nav class="vivari-legal" aria-label="Legal">
-  <a href="/studio/?lang=${locale === 'zh' ? 'zh-CN' : 'en'}">${text(copy.backToStudio)}</a>
+  <a href="/studio/?lang=${lang}">${text(copy.backToStudio)}</a>
+  <a href="/docs?lang=${lang}">${text(isZh ? '文档与定价' : 'Docs & Pricing')}</a>
   <a href="${text(copy.siblingPath)}">${text(copy.siblingLabel)}</a>
 </nav>
 </main>

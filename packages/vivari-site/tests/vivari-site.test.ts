@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { EMBED_ALLOWED_ORIGINS_VAR, embedFrameAncestors, parseEmbedAllowedOrigins } from '../src/headers.ts';
 import { buildEmbedBridgeScript } from '../src/embed-bridge-script.ts';
 import { buildEmbedShell, buildStudioShell, escapeHtml, resolveShellLocale } from '../src/shells.ts';
-import workerDefault, { handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
+import workerDefault, { handleVivariSiteFetch, handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
 import { buildPreviewServiceWorkerScript } from '../src/preview-sw-script.ts';
 import {
   bindPreviewFrame,
@@ -1362,5 +1362,42 @@ describe('/embed/bridge.js payload behavior', () => {
     const scriptText = await scriptRes.text();
     assert.match(scriptText, /hasUnsafeConfigValue/);
     assert.match(scriptText, /parseSafeConfigJson/);
+  });
+
+  it('serves /docs, wires COMPLIANCE_HUB_ORIGIN & OPERATOR_* fail-closed, and bounds studio ASSETS HTML reads', async () => {
+    const docsRes = handleVivariSiteRequest(new Request(`${ORIGIN}/docs?lang=en`), NO_ENV);
+    assert.equal(docsRes.status, 200);
+    assert.match(await docsRes.text(), /Vivari Studio — Documentation/);
+
+    const hubRes = handleVivariSiteRequest(new Request(`${ORIGIN}/terms?lang=en`), {
+      COMPLIANCE_HUB_ORIGIN: 'https://hub.example.test',
+      OPERATOR_LEGAL_NAME: 'Acme IDE Inc.',
+      OPERATOR_SUPPORT_EMAIL: 'ops@example.test',
+    });
+    assert.equal(hubRes.status, 200);
+    const hubHtml = await hubRes.text();
+    assert.ok(hubHtml.includes('https://hub.example.test/terms?lang=en'));
+    assert.ok(hubHtml.includes('Acme IDE Inc.'));
+    assert.ok(hubHtml.includes('ops@example.test'));
+
+    const badHubRes = handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=en`), {
+      COMPLIANCE_HUB_ORIGIN: 'javascript:alert(1)',
+    });
+    assert.equal(badHubRes.status, 200);
+    const badHubHtml = await badHubRes.text();
+    assert.equal(badHubHtml.includes('javascript:'), false);
+    assert.equal(badHubHtml.includes('<p class="hub-banner">'), false);
+
+    const oversizedRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/`), {
+      ASSETS: {
+        async fetch() {
+          return new Response('x'.repeat(600 * 1024), {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          });
+        },
+      },
+    });
+    assert.equal(oversizedRes.status, 502);
   });
 });

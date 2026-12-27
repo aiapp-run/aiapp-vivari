@@ -309,6 +309,10 @@ export async function startVivariSiteServer(options: StartVivariSiteServerOption
   const embedAllowedOrigins = options.embedAllowedOrigins ?? process.env[EMBED_ALLOWED_ORIGINS_VAR];
   const env: VivariSiteEnv = {
     [EMBED_ALLOWED_ORIGINS_VAR]: embedAllowedOrigins,
+    ...(process.env['COMPLIANCE_HUB_ORIGIN'] ? { COMPLIANCE_HUB_ORIGIN: process.env['COMPLIANCE_HUB_ORIGIN'] } : {}),
+    ...(process.env['OPERATOR_LEGAL_NAME'] ? { OPERATOR_LEGAL_NAME: process.env['OPERATOR_LEGAL_NAME'] } : {}),
+    ...(process.env['OPERATOR_ADDRESS'] ? { OPERATOR_ADDRESS: process.env['OPERATOR_ADDRESS'] } : {}),
+    ...(process.env['OPERATOR_SUPPORT_EMAIL'] ? { OPERATOR_SUPPORT_EMAIL: process.env['OPERATOR_SUPPORT_EMAIL'] } : {}),
     ...(options.studioAssetsDir && existsSync(options.studioAssetsDir)
       ? { ASSETS: createLocalStudioAssetsFetcher(options.studioAssetsDir) }
       : {}),

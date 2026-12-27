@@ -3,13 +3,13 @@ import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_
 import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
 import { buildPreviewLauncherScript, PREVIEW_LAUNCHER_SCRIPT_PATH } from './preview-launcher-script.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
-import { buildEmbedShell, buildLegalPage, buildStudioShell, normalizeShellLocaleTag, readCookieShellLocale, resolveShellLocale } from './shells.ts';
+import { buildDocsPage, buildEmbedShell, buildLegalPage, buildStudioShell, escapeHtml, normalizeShellLocaleTag, readCookieShellLocale, resolveShellLocale, type VivariLegalDisclosureEnv, type VivariShellLocale } from './shells.ts';
 
 export interface StudioAssetsFetcher {
   fetch(request: Request): Promise<Response>;
 }
 
-export interface VivariSiteEnv {
+export interface VivariSiteEnv extends VivariLegalDisclosureEnv {
   readonly VIVARI_EMBED_ALLOWED_ORIGINS?: unknown;
   readonly ASSETS?: StudioAssetsFetcher;
 }
@@ -98,18 +98,33 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
     const isRobots = pathname === '/robots.txt';
     const content = isRobots
       ? `User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`
-      : `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${url.origin}/studio/</loc></url>\n  <url><loc>${url.origin}/terms</loc></url>\n  <url><loc>${url.origin}/privacy</loc></url>\n</urlset>\n`;
+      : `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${url.origin}/</loc></url>\n  <url><loc>${url.origin}/studio/</loc></url>\n  <url><loc>${url.origin}/docs</loc></url>\n  <url><loc>${url.origin}/terms</loc></url>\n  <url><loc>${url.origin}/privacy</loc></url>\n</urlset>\n`;
     return withHeaders(bodyFor(content), 200, {
       ...VIVARI_HEADER_POLICY.baseline,
       'content-type': isRobots ? 'text/plain; charset=utf-8' : 'application/xml; charset=utf-8',
       'cache-control': 'public, max-age=300',
     });
   }
+  if (pathname === '/docs' || pathname === '/pricing') {
+    const canonicalUrl = `${url.origin}/docs`;
+    return withHeaders(
+      bodyFor(buildDocsPage(locale, canonicalUrl)),
+      200,
+      queryLocaleHeaders({
+        ...VIVARI_HEADER_POLICY.baseline,
+        link: `<${canonicalUrl}>; rel="canonical"`,
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        'x-frame-options': 'DENY',
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'public, max-age=300',
+      }),
+    );
+  }
   if (pathname === '/terms' || pathname === '/privacy') {
     const doc = pathname === '/terms' ? 'terms' : 'privacy';
     const canonicalUrl = `${url.origin}/${doc}`;
     return withHeaders(
-      bodyFor(buildLegalPage(doc, locale, canonicalUrl)),
+      bodyFor(buildLegalPage(doc, locale, canonicalUrl, env)),
       200,
       queryLocaleHeaders({
         ...VIVARI_HEADER_POLICY.baseline,
@@ -152,7 +167,105 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
 }
 
 const STATIC_PASSTHROUGH_PREFIXES = ['/embed'] as const;
-const STATIC_PASSTHROUGH_PATHS = new Set(['/health', '/robots.txt', '/sitemap.xml', '/terms', '/privacy']);
+const STATIC_PASSTHROUGH_PATHS = new Set(['/health', '/robots.txt', '/sitemap.xml', '/terms', '/privacy', '/docs', '/pricing']);
+
+const MAX_STUDIO_HTML_BYTES = 512 * 1024;
+
+async function readBoundedUtf8Text(response: Response, maxBytes: number): Promise<string | null> {
+  const rawLength = response.headers.get('content-length');
+  if (rawLength !== null) {
+    const parsedLength = Number(rawLength.trim());
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+  }
+  if (response.body === null) {
+    return '';
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(combined);
+  } catch {
+    return null;
+  }
+}
+
+function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin: string): string {
+  const isZh = locale === 'zh';
+  const langTag = isZh ? 'zh-CN' : 'en';
+  const canonicalUrl = `${origin}/studio/`;
+  const title = isZh ? 'Vivari 工作台 — 浏览器全栈 IDE' : 'Vivari Studio — Browser Full-Stack IDE';
+  const desc = isZh
+    ? 'Vivari 浏览器本地全栈工作台：同源 IDE、终端与实时预览。'
+    : 'Browser-local full-stack workspace: integrated IDE, terminal, and live preview in one origin.';
+  const seoMetaHead =
+    `\n  <meta name="description" content="${escapeHtml(desc)}" />` +
+    `\n  <meta name="robots" content="index, follow" />` +
+    `\n  <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />` +
+    `\n  <link rel="alternate" hreflang="en" href="${escapeHtml(`${canonicalUrl}?lang=en`)}" />` +
+    `\n  <link rel="alternate" hreflang="zh-CN" href="${escapeHtml(`${canonicalUrl}?lang=zh-CN`)}" />` +
+    `\n  <meta property="og:type" content="website" />` +
+    `\n  <meta property="og:title" content="${escapeHtml(title)}" />` +
+    `\n  <meta property="og:description" content="${escapeHtml(desc)}" />` +
+    `\n  <meta property="og:url" content="${escapeHtml(canonicalUrl)}" />` +
+    `\n  <meta name="twitter:card" content="summary" />` +
+    `\n  <meta name="twitter:title" content="${escapeHtml(title)}" />` +
+    `\n  <meta name="twitter:description" content="${escapeHtml(desc)}" />\n`;
+  const styleHead =
+    `\n  <style id="vivari-site-shell-enhancements">` +
+    `html,body{max-width:100vw;overflow-x:hidden}#root{max-width:100vw;overflow-x:auto}` +
+    `.vivari-site-footer-pill{position:fixed;right:10px;bottom:6px;z-index:50;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:3px 10px;border-radius:999px;font:500 11px/1.3 system-ui,-apple-system,sans-serif;background:rgba(16,20,24,.88);color:#9fb2c5;border:1px solid rgba(148,163,184,.28);backdrop-filter:blur(6px)}` +
+    `.vivari-site-footer-pill a{color:#7fb2ff;text-decoration:none;white-space:nowrap}` +
+    `.vivari-site-footer-pill a:hover{text-decoration:underline}` +
+    `@media(max-width:768px){.vivari-site-mobile-hint{display:inline}}@media(min-width:769px){.vivari-site-mobile-hint{display:none}}` +
+    `</style>\n`;
+  const footerNav =
+    `\n<footer class="vivari-site-footer-pill" aria-label="${isZh ? '法律与文档链接' : 'Legal and docs links'}">` +
+    `<span class="vivari-site-mobile-hint">${isZh ? '建议桌面端使用 IDE' : 'Desktop recommended for IDE'}</span>` +
+    `<a href="/docs?lang=${langTag}">${isZh ? '文档' : 'Docs'}</a>` +
+    `<a href="/terms?lang=${langTag}">${isZh ? '条款' : 'Terms'}</a>` +
+    `<a href="/privacy?lang=${langTag}">${isZh ? '隐私' : 'Privacy'}</a>` +
+    `<a href="/?lang=${isZh ? 'en' : 'zh-CN'}">${isZh ? 'EN' : '中文'}</a>` +
+    `</footer>\n`;
+  let out = html;
+  if (/<html\b[^>]*\blang=/i.test(out)) {
+    out = out.replace(/(<html\b[^>]*\blang=["'])[^"']*(['"])/i, `$1${langTag}$2`);
+  }
+  if (!out.includes('name="description"')) {
+    out = out.replace(/<\/head>/i, () => `${seoMetaHead}</head>`);
+  }
+  if (!out.includes('id="vivari-site-shell-enhancements"')) {
+    out = out.replace(/<\/head>/i, () => `${styleHead}</head>`);
+  }
+  if (!out.includes('<footer class="vivari-site-footer-pill"')) {
+    out = out.replace(/<\/body>/i, () => `${footerNav}</body>`);
+  }
+  return out;
+}
 
 function isSiteBuiltinRoute(pathname: string): boolean {
   if (STATIC_PASSTHROUGH_PATHS.has(pathname)) {
@@ -206,7 +319,33 @@ export async function handleVivariSiteFetch(request: Request, env: VivariSiteEnv
     }));
     if (indexRes.ok) {
       const canonicalUrl = `${url.origin}/studio/`;
-      return new Response(request.method === 'HEAD' ? null : indexRes.body, {
+      const rawLangQuery = url.searchParams.get('lang') ?? url.searchParams.get('locale');
+      const locale = resolveShellLocale(
+        normalizeShellLocaleTag(rawLangQuery),
+        request.headers.get('accept-language'),
+        request.headers.get('cookie'),
+      );
+      if (request.method === 'HEAD') {
+        await indexRes.body?.cancel().catch(() => {});
+        return new Response(null, {
+          status: 200,
+          headers: buildLocaleResponseHeaders(request, url, {
+            ...VIVARI_HEADER_POLICY.studio,
+            link: `<${canonicalUrl}>; rel="canonical"`,
+            'content-type': 'text/html; charset=utf-8',
+          }),
+        });
+      }
+      const rawHtml = await readBoundedUtf8Text(indexRes, MAX_STUDIO_HTML_BYTES);
+      if (rawHtml === null) {
+        return withHeaders('Studio shell document unavailable\n', 502, {
+          ...VIVARI_HEADER_POLICY.baseline,
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+        });
+      }
+      const bodyHtml = enhanceStudioAssetHtml(rawHtml, locale, url.origin);
+      return new Response(bodyHtml, {
         status: 200,
         headers: buildLocaleResponseHeaders(request, url, {
           ...VIVARI_HEADER_POLICY.studio,
