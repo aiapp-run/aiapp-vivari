@@ -247,6 +247,7 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
   const footerNav =
     `\n<footer class="vivari-site-footer-pill" aria-label="${isZh ? '法律与文档链接' : 'Legal and docs links'}">` +
     `<span class="vivari-site-mobile-hint">${isZh ? '建议桌面端使用 IDE' : 'Desktop recommended for IDE'}</span>` +
+    (isZh ? `<span>IDE 界面为英文</span>` : '') +
     `<a href="/docs?lang=${langTag}">${isZh ? '文档' : 'Docs'}</a>` +
     `<a href="/terms?lang=${langTag}">${isZh ? '条款' : 'Terms'}</a>` +
     `<a href="/privacy?lang=${langTag}">${isZh ? '隐私' : 'Privacy'}</a>` +
