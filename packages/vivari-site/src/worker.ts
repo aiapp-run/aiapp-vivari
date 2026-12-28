@@ -94,6 +94,18 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
       queryLocaleHeaders({ ...VIVARI_HEADER_POLICY.studio, link: `<${canonicalUrl}>; rel="canonical"`, 'content-type': 'text/html; charset=utf-8' }),
     );
   }
+  if (pathname === '/favicon.ico' || pathname === '/og-image.svg') {
+    const svg =
+      pathname === '/favicon.ico'
+        ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#101418"/><text x="16" y="22" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="700" font-size="18" fill="#7FB2FF">V</text></svg>'
+        : '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#101418"/><rect x="64" y="64" width="1072" height="502" rx="28" fill="#161C24" stroke="#2B3846" stroke-width="2"/><text x="120" y="275" font-family="system-ui,sans-serif" font-weight="700" font-size="68" fill="#E8EEF4">Vivari Studio</text><text x="120" y="350" font-family="system-ui,sans-serif" font-size="30" fill="#9FB2C5">Browser-Local Full-Stack IDE, Terminal &amp; Live Preview</text></svg>';
+    return withHeaders(bodyFor(svg), 200, {
+      ...VIVARI_HEADER_POLICY.baseline,
+      'cross-origin-resource-policy': 'same-origin',
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=86400',
+    });
+  }
   if (pathname === '/robots.txt' || pathname === '/sitemap.xml') {
     const isRobots = pathname === '/robots.txt';
     const content = isRobots
@@ -167,7 +179,7 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
 }
 
 const STATIC_PASSTHROUGH_PREFIXES = ['/embed'] as const;
-const STATIC_PASSTHROUGH_PATHS = new Set(['/health', '/robots.txt', '/sitemap.xml', '/terms', '/privacy', '/docs', '/pricing']);
+const STATIC_PASSTHROUGH_PATHS = new Set(['/health', '/robots.txt', '/sitemap.xml', '/favicon.ico', '/og-image.svg', '/terms', '/privacy', '/docs', '/pricing']);
 
 const MAX_STUDIO_HTML_BYTES = 512 * 1024;
 
@@ -223,19 +235,23 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
   const desc = isZh
     ? 'Vivari 浏览器本地全栈工作台：同源 IDE、终端与实时预览。'
     : 'Browser-local full-stack workspace: integrated IDE, terminal, and live preview in one origin.';
+  const ogImageUrl = `${origin}/og-image.svg`;
   const seoMetaHead =
     `\n  <meta name="description" content="${escapeHtml(desc)}" />` +
     `\n  <meta name="robots" content="index, follow" />` +
     `\n  <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />` +
     `\n  <link rel="alternate" hreflang="en" href="${escapeHtml(`${canonicalUrl}?lang=en`)}" />` +
     `\n  <link rel="alternate" hreflang="zh-CN" href="${escapeHtml(`${canonicalUrl}?lang=zh-CN`)}" />` +
+    `\n  <link rel="alternate" hreflang="x-default" href="${escapeHtml(canonicalUrl)}" />` +
     `\n  <meta property="og:type" content="website" />` +
     `\n  <meta property="og:title" content="${escapeHtml(title)}" />` +
     `\n  <meta property="og:description" content="${escapeHtml(desc)}" />` +
     `\n  <meta property="og:url" content="${escapeHtml(canonicalUrl)}" />` +
-    `\n  <meta name="twitter:card" content="summary" />` +
+    `\n  <meta property="og:image" content="${escapeHtml(ogImageUrl)}" />` +
+    `\n  <meta name="twitter:card" content="summary_large_image" />` +
     `\n  <meta name="twitter:title" content="${escapeHtml(title)}" />` +
-    `\n  <meta name="twitter:description" content="${escapeHtml(desc)}" />\n`;
+    `\n  <meta name="twitter:description" content="${escapeHtml(desc)}" />` +
+    `\n  <meta name="twitter:image" content="${escapeHtml(ogImageUrl)}" />\n`;
   const styleHead =
     `\n  <style id="vivari-site-shell-enhancements">` +
     `html,body{max-width:100vw;overflow-x:hidden}#root{max-width:100vw;overflow-x:auto}` +
