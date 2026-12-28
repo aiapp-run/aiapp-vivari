@@ -239,7 +239,7 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
   const styleHead =
     `\n  <style id="vivari-site-shell-enhancements">` +
     `html,body{max-width:100vw;overflow-x:hidden}#root{max-width:100vw;overflow-x:auto}` +
-    `.vivari-site-footer-pill{position:fixed;right:10px;bottom:30px;z-index:50;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:3px 10px;border-radius:999px;font:500 11px/1.3 system-ui,-apple-system,sans-serif;background:rgba(16,20,24,.88);color:#9fb2c5;border:1px solid rgba(148,163,184,.28);backdrop-filter:blur(6px)}` +
+    `.vivari-site-footer-pill{position:fixed;right:10px;bottom:30px;z-index:50;display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:calc(100vw - 20px);box-sizing:border-box;padding:3px 10px;border-radius:999px;font:500 11px/1.3 system-ui,-apple-system,sans-serif;background:rgba(16,20,24,.88);color:#9fb2c5;border:1px solid rgba(148,163,184,.28);backdrop-filter:blur(6px)}` +
     `.vivari-site-footer-pill a{color:#7fb2ff;text-decoration:none;white-space:nowrap}` +
     `.vivari-site-footer-pill a:hover{text-decoration:underline}` +
     `@media(max-width:768px){.vivari-site-mobile-hint{display:inline}}@media(min-width:769px){.vivari-site-mobile-hint{display:none}}` +

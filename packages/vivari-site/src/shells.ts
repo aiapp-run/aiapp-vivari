@@ -436,9 +436,13 @@ export function buildLegalPage(
   const supportEmail = readSafeVivariField(env?.OPERATOR_SUPPORT_EMAIL, 254);
   const hub = safeVivariHubOrigin(env?.COMPLIANCE_HUB_ORIGIN);
   const effectiveLine = isZh ? '生效日期：2026-01-01' : 'Effective Date: 2026-01-01';
-  const operatorBody = isZh
-    ? `${operatorName ? `运营主体：${operatorName}${operatorAddress ? `（注册地址：${operatorAddress}）` : ''}。` : '运营主体：独立部署的 Vivari 工作台实例（由部署方负责运营与合规）。'}${supportEmail ? `客服与隐私/DMCA 联系邮箱：${supportEmail}。` : '如需隐私导出/删除（GDPR/CCPA/PIPL）或滥用举报，请联系当前部署方公示的支持渠道。'}本工作台包含 Monaco Editor (MIT)、xterm.js (MIT) 与 Vite (MIT) 等开源组件，完整许可与嵌入协议见 /docs。`
-    : `${operatorName ? `Operating entity: ${operatorName}${operatorAddress ? ` (Address: ${operatorAddress})` : ''}. ` : 'Operating entity: Independently operated Vivari Studio deployment. '}${supportEmail ? `Support, privacy (GDPR/CCPA/PIPL), & DMCA contact: ${supportEmail}. ` : 'For privacy export/erasure (GDPR/CCPA/PIPL) or abuse reports, contact the deploying operator via its published support channel. '}Includes open-source components such as Monaco Editor (MIT), xterm.js (MIT), and Vite (MIT); full attributions and embed specs are published at /docs.`;
+  const operatorBodyHtml = isZh
+    ? `${text(
+        `${operatorName ? `运营主体：${operatorName}${operatorAddress ? `（注册地址：${operatorAddress}）` : ''}。` : '运营主体：独立部署的 Vivari 工作台实例（由部署方负责运营与合规）。'}${supportEmail ? `客服与隐私/DMCA 联系邮箱：${supportEmail}。` : '如需隐私导出/删除（GDPR/CCPA/PIPL）或滥用举报，请联系当前部署方公示的支持渠道。'}本工作台包含 Monaco Editor (MIT)、xterm.js (MIT) 与 Vite (MIT) 等开源组件，完整许可与嵌入协议见 `,
+      )}<a href="/docs?lang=${lang}">/docs</a>。`
+    : `${text(
+        `${operatorName ? `Operating entity: ${operatorName}${operatorAddress ? ` (Address: ${operatorAddress})` : ''}. ` : 'Operating entity: Independently operated Vivari Studio deployment. '}${supportEmail ? `Support, privacy (GDPR/CCPA/PIPL), & DMCA contact: ${supportEmail}. ` : 'For privacy export/erasure (GDPR/CCPA/PIPL) or abuse reports, contact the deploying operator via its published support channel. '}Includes open-source components such as Monaco Editor (MIT), xterm.js (MIT), and Vite (MIT); full attributions and embed specs are published at `,
+      )}<a href="/docs?lang=${lang}">/docs</a>.`;
   const hubBanner = hub
     ? isZh
       ? `<p class="hub-banner">完整平台商户披露、计费退款与合规中心：<a href="${text(`${hub}/${doc}?lang=zh`)}">${text(`${hub}/${doc}`)}</a></p>`
@@ -473,7 +477,7 @@ ${hubBanner}
 <section><h2>${text(copy.s1Title)}</h2><p>${text(copy.s1Body)}</p></section>
 <section><h2>${text(copy.s2Title)}</h2><p>${text(copy.s2Body)}</p></section>
 <section><h2>${text(copy.s3Title)}</h2><p>${text(copy.s3Body)}</p></section>
-<section><h2>${text(isZh ? '4. 运营主体、数据权利（GDPR/PIPL）与开源归属' : '4. Operator, Data Rights (GDPR/PIPL) & Open-Source Notices')}</h2><p>${text(operatorBody)}</p></section>
+<section><h2>${text(isZh ? '4. 运营主体、数据权利（GDPR/PIPL）与开源归属' : '4. Operator, Data Rights (GDPR/PIPL) & Open-Source Notices')}</h2><p>${operatorBodyHtml}</p></section>
 <nav class="vivari-legal" aria-label="Legal">
   <a href="/studio/?lang=${lang}">${text(copy.backToStudio)}</a>
   <a href="/docs?lang=${lang}">${text(isZh ? '文档与定价' : 'Docs & Pricing')}</a>
