@@ -102,6 +102,7 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
     return withHeaders(bodyFor(svg), 200, {
       ...VIVARI_HEADER_POLICY.baseline,
       'cross-origin-resource-policy': 'same-origin',
+      'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
       'content-type': 'image/svg+xml; charset=utf-8',
       'cache-control': 'public, max-age=86400',
     });

@@ -173,20 +173,32 @@ export function buildStudioShell(locale: VivariShellLocale, canonicalUrl?: strin
   const copy = vivariShellCopy(locale);
   const lang = escapeHtml(locale);
   const text = (value: string): string => escapeHtml(value);
+  const ogImageUrl =
+    canonicalUrl && canonicalUrl.trim() !== ''
+      ? (() => {
+          try {
+            return `${new URL(canonicalUrl).origin}/og-image.svg`;
+          } catch {
+            return '';
+          }
+        })()
+      : '';
   const canonicalTags =
     canonicalUrl && canonicalUrl.trim() !== ''
-      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">`
+      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<link rel="alternate" hreflang="en" href="${text(`${canonicalUrl}?lang=en`)}">\n<link rel="alternate" hreflang="zh-CN" href="${text(`${canonicalUrl}?lang=zh-CN`)}">\n<link rel="alternate" hreflang="x-default" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">${ogImageUrl ? `\n<meta property="og:image" content="${text(ogImageUrl)}">\n<meta name="twitter:image" content="${text(ogImageUrl)}">` : ''}`
       : '';
   return `<!doctype html>
 <html lang="${locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101418'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='700' font-size='18' fill='%237FB2FF'%3EV%3C/text%3E%3C/svg%3E">
+<meta name="robots" content="index, follow">
 <meta name="description" content="${text(copy.studioTagline)}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="${text(copy.studioTitle)}">
 <meta property="og:description" content="${text(copy.studioTagline)}">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="${ogImageUrl ? 'summary_large_image' : 'summary'}">
 <meta name="twitter:title" content="${text(copy.studioTitle)}">
 <meta name="twitter:description" content="${text(copy.studioTagline)}">${canonicalTags}
 <title>${text(copy.studioTitle)}</title>
