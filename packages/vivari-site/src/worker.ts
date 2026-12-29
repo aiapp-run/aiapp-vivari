@@ -286,13 +286,14 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `.vivari-mobile-panel-tab[aria-selected="true"]{background:#2563eb;border-color:#60a5fa;color:#ffffff}` +
     `.vivari-mobile-panel-tab:focus-visible{outline:2px solid #60a5fa;outline-offset:1px}` +
     `.vivari-site-footer-pill{position:relative;inset:auto;flex:0 0 auto;z-index:50;display:flex;align-items:center;justify-content:flex-end;gap:6px 10px;flex-wrap:wrap;width:100%;max-width:100vw;box-sizing:border-box;padding:5px 10px;border-top:1px solid rgba(148,163,184,.28);font:500 11px/1.35 system-ui,-apple-system,sans-serif;background:rgba(16,20,24,.96);color:#9fb2c5}` +
+    `.vivari-site-footer-pill > span{min-width:0;overflow-wrap:anywhere}` +
     `.vivari-site-footer-pill a{color:#7fb2ff;text-decoration:none;white-space:nowrap}` +
     `.vivari-site-footer-pill a:hover{text-decoration:underline}` +
     `.vivari-site-footer-pill a:focus-visible{outline:2px solid #60a5fa;outline-offset:2px;border-radius:3px}` +
     `@media (max-width: 768px){` +
     `.vivari-site-mobile-hint{display:inline}` +
     `.vivari-site-footer-pill{justify-content:flex-start;padding:4px 8px;gap:4px 8px;font-size:11px}` +
-    `.vivari-site-footer-pill [data-testid="vivari-runtime-boundary"]{flex:1 1 100%;font-size:10px;line-height:1.3}` +
+    `.vivari-site-footer-pill [data-testid="vivari-runtime-boundary"]{flex:1 1 100%;min-width:0;font-size:10px;line-height:1.3;overflow-wrap:anywhere}` +
     `html[data-vivari-workspace-open="true"] .vivari-mobile-panel-switcher{display:flex}` +
     `#root > div > div.h-10.border-b{gap:6px!important;padding-left:8px!important;padding-right:6px!important;max-width:100vw!important;overflow:hidden!important}` +
     `#root [data-slot="resizable-panel-group"] > [role="separator"]{display:none!important}` +
@@ -310,11 +311,15 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `html[data-vivari-mobile-panel="console"] #root #terminal{display:flex!important;flex:1 1 100%!important;height:100%!important;max-height:100%!important;min-height:0!important}` +
     `html[data-vivari-mobile-panel="console"] #root #explorer,html[data-vivari-mobile-panel="console"] #root #editor,html[data-vivari-mobile-panel="console"] #root #preview{display:none!important;flex:0 0 0%!important}` +
     `}` +
+    `@media (max-width: 380px){.vivari-mobile-panel-switcher{padding:3px 4px;gap:3px}.vivari-mobile-panel-tab{font-size:11px;padding:6px 2px}.vivari-site-footer-pill{padding:3px 6px;gap:3px 6px;font-size:10.5px}}` +
     `@media (min-width: 769px){.vivari-site-mobile-hint{display:none}}` +
     `</style>\n`;
   const boundarySummary = isZh
     ? '本地边界：新建项目模板/编辑/终端与预览均在浏览器本地运行；外部 npm/Git 仓库导入需联网'
     : 'Browser-local: New Project templates, editor, terminal & preview run locally; external npm/Git imports require network';
+  const auxNewTabHint = isZh
+    ? '在新标签页打开，不中断当前工作区'
+    : 'Opens in a new tab without interrupting the active workspace';
   const semanticHeading = `<h1 class="vivari-sr-only">${escapeHtml(title)}</h1>`;
   const mobileSwitcherNav =
     `\n<nav id="vivari-mobile-panel-switcher" data-testid="vivari-mobile-panel-switcher" class="vivari-mobile-panel-switcher" role="tablist" aria-label="${isZh ? '工作台面板切换' : 'Studio panel switcher'}">` +
@@ -328,9 +333,9 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `<span class="vivari-site-mobile-hint">${isZh ? '单面板移动视图' : 'Mobile single-panel view'}</span>` +
     (isZh ? `<span>IDE 界面为英文</span>` : '') +
     `<span data-testid="vivari-runtime-boundary">${escapeHtml(boundarySummary)}</span>` +
-    `<a href="/docs?lang=${langTag}">${isZh ? '文档' : 'Docs'}</a>` +
-    `<a href="/terms?lang=${langTag}">${isZh ? '条款' : 'Terms'}</a>` +
-    `<a href="/privacy?lang=${langTag}">${isZh ? '隐私' : 'Privacy'}</a>` +
+    `<a href="/docs?lang=${langTag}" target="_blank" rel="noopener noreferrer" data-vivari-aux-link="true" title="${escapeHtml(auxNewTabHint)}">${isZh ? '文档' : 'Docs'}</a>` +
+    `<a href="/terms?lang=${langTag}" target="_blank" rel="noopener noreferrer" data-vivari-aux-link="true" title="${escapeHtml(auxNewTabHint)}">${isZh ? '条款' : 'Terms'}</a>` +
+    `<a href="/privacy?lang=${langTag}" target="_blank" rel="noopener noreferrer" data-vivari-aux-link="true" title="${escapeHtml(auxNewTabHint)}">${isZh ? '隐私' : 'Privacy'}</a>` +
     `<a href="${escapeHtml(toggleBase)}?lang=${isZh ? 'en' : 'zh-CN'}">${isZh ? 'EN' : '中文'}</a>` +
     `</footer>\n<script type="module" src="${STUDIO_MOBILE_SHELL_SCRIPT_PATH}"></script>\n`;
   let out = html;

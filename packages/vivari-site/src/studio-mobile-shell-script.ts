@@ -142,6 +142,15 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
     document.documentElement.dataset.vivariMobilePanel = activePanel;
     syncWorkspaceState();
 
+    const footerLinks = typeof document.querySelectorAll === 'function'
+      ? Array.from(document.querySelectorAll('footer.vivari-site-footer-pill a[data-vivari-aux-link="true"]'))
+      : [];
+    for (let i = 0; i < footerLinks.length; i += 1) {
+      const link = footerLinks[i];
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', 'noopener noreferrer');
+    }
+
     window.addEventListener('resize', syncWorkspaceState, { passive: true });
     const root = document.getElementById('root');
     if (typeof MutationObserver === 'function' && root) {

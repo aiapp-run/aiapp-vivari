@@ -49,9 +49,11 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.ok(enHtml.includes('<script type="module" src="/studio-mobile-shell.js"></script>'));
     assert.equal(/<script(?![^>]*\bsrc=)/i.test(enHtml), false, 'must not inject inline <script> tags');
     assert.equal(/\son\w+\s*=/i.test(enHtml), false, 'must not inject inline on* event handlers');
-    assert.ok(enHtml.includes('href="/docs?lang=en"'));
-    assert.ok(enHtml.includes('href="/terms?lang=en"'));
-    assert.ok(enHtml.includes('href="/privacy?lang=en"'));
+    assert.ok(enHtml.includes('href="/docs?lang=en" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(enHtml.includes('href="/terms?lang=en" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(enHtml.includes('href="/privacy?lang=en" target="_blank" rel="noopener noreferrer"'));
+    assert.match(enHtml, /@media\s*\(max-width:\s*380px\)/);
+    assert.ok(enHtml.includes('overflow-wrap:anywhere'));
 
     const zhRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=zh-CN`), env);
     assert.equal(zhRes.status, 200);
@@ -60,9 +62,10 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.ok(zhHtml.includes('>编辑器</button>'));
     assert.ok(zhHtml.includes('>预览</button>'));
     assert.ok(zhHtml.includes('>终端</button>'));
-    assert.ok(zhHtml.includes('href="/docs?lang=zh-CN"'));
-    assert.ok(zhHtml.includes('href="/terms?lang=zh-CN"'));
-    assert.ok(zhHtml.includes('href="/privacy?lang=zh-CN"'));
+    assert.ok(zhHtml.includes('href="/docs?lang=zh-CN" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(zhHtml.includes('href="/terms?lang=zh-CN" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(zhHtml.includes('href="/privacy?lang=zh-CN" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(zhHtml.includes('在新标签页打开，不中断当前工作区'));
   });
 
   it('serves /studio-mobile-shell.js with COEP/CORP same-origin headers for both direct and ASSETS routes', async () => {
@@ -276,5 +279,90 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     observerRef.cb?.();
     assert.equal(dataset['vivariWorkspaceOpen'], 'true');
     assert.equal(dataset['vivariMobilePanel'], 'console');
+
+    // 5. Keyboard tablist navigation (ArrowRight, ArrowLeft, Home, End) across all 4 panels
+    const fireKey = (key: string) => {
+      for (const fn of navListeners.get('keydown') ?? []) fn({ key, preventDefault() {} });
+    };
+    fireKey('Home');
+    assert.equal(dataset['vivariMobilePanel'], 'files');
+    assert.equal(tabs[0]?.focused, true);
+    fireKey('ArrowRight');
+    assert.equal(dataset['vivariMobilePanel'], 'editor');
+    fireKey('End');
+    assert.equal(dataset['vivariMobilePanel'], 'console');
+    fireKey('ArrowLeft');
+    assert.equal(dataset['vivariMobilePanel'], 'preview');
+
+    // 6. Narrow viewports (320 / 375 / 390) preserve workspace state across resize
+    for (const width of [320, 375, 390]) {
+      mockWindow.innerWidth = width;
+      observerRef.cb?.();
+      assert.equal(dataset['vivariWorkspaceOpen'], 'true');
+      assert.equal(dataset['vivariMobilePanel'], 'preview');
+    }
+  });
+
+  it('enforces target=_blank + rel=noopener noreferrer on aux footer links so open-project beforeunload never interrupts Docs/Terms/Privacy', async () => {
+    const res = handleVivariSiteRequest(new Request(`${ORIGIN}/studio-mobile-shell.js`), {});
+    const scriptSource = await res.text();
+
+    const makeLink = (href: string) => {
+      const attrs = new Map<string, string>([
+        ['href', href],
+        ['data-vivari-aux-link', 'true'],
+      ]);
+      return {
+        attrs,
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, val: string) => {
+          attrs.set(name, val);
+        },
+      };
+    };
+
+    const auxLinks = [makeLink('/docs?lang=zh-CN'), makeLink('/terms?lang=zh-CN'), makeLink('/privacy?lang=zh-CN')];
+    const mockTab = {
+      getAttribute: (n: string) => (n === 'data-vivari-panel-tab' ? 'editor' : null),
+      setAttribute() {},
+      addEventListener() {},
+      focus() {},
+    };
+    const mockDocument = {
+      readyState: 'complete',
+      documentElement: { dataset: {} as Record<string, string> },
+      getElementById(id: string) {
+        if (id === 'vivari-mobile-panel-switcher') {
+          return {
+            querySelectorAll: () => [mockTab],
+            addEventListener() {},
+          };
+        }
+        return id === 'center' ? { id } : null;
+      },
+      querySelector: () => null,
+      querySelectorAll(sel: string) {
+        return sel.includes('data-vivari-aux-link') ? auxLinks : [];
+      },
+      addEventListener() {},
+    };
+    const mockWindow = {
+      innerWidth: 320,
+      addEventListener() {},
+      dispatchEvent: () => true,
+    };
+    class MockEvent {
+      readonly type: string;
+      constructor(type: string) {
+        this.type = type;
+      }
+    }
+    const runner = new Function('window', 'document', 'MutationObserver', 'Event', scriptSource);
+    runner(mockWindow, mockDocument, undefined, MockEvent);
+
+    for (const link of auxLinks) {
+      assert.equal(link.getAttribute('target'), '_blank');
+      assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+    }
   });
 });
