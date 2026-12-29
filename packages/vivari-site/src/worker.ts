@@ -126,7 +126,7 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
       queryLocaleHeaders({
         ...VIVARI_HEADER_POLICY.baseline,
         link: `<${canonicalUrl}>; rel="canonical"`,
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         'x-frame-options': 'DENY',
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'public, max-age=300',
@@ -142,7 +142,7 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
       queryLocaleHeaders({
         ...VIVARI_HEADER_POLICY.baseline,
         link: `<${canonicalUrl}>; rel="canonical"`,
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         'x-frame-options': 'DENY',
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'public, max-age=300',

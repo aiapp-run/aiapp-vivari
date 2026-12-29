@@ -57,5 +57,20 @@ describe('Vivari Studio initial HTML SEO h1 and local-vs-remote boundary clarity
 
     const enDocs = buildDocsPage('en', 'https://vivari.aiapp.run/docs');
     assert.ok(enDocs.includes('New Project') && enDocs.includes('strictly locally in the browser') && /network/i.test(enDocs));
+    assert.ok(enDocs.includes('href="/favicon.ico"'));
+    assert.equal(enDocs.includes('data:image/svg+xml'), false);
+  });
+
+  it('allows same-origin /favicon.ico under /docs and /terms CSP without data-URI violations', async () => {
+    for (const path of ['/docs', '/terms', '/privacy']) {
+      const res = await handleVivariSiteFetch(new Request(`https://vivari.aiapp.run${path}`), {});
+      assert.equal(res.status, 200);
+      const csp = res.headers.get('content-security-policy') ?? '';
+      assert.match(csp, /default-src 'none'/);
+      assert.match(csp, /img-src 'self'/);
+      const html = await res.text();
+      assert.ok(html.includes('href="/favicon.ico"'));
+      assert.equal(html.includes('data:image/svg+xml'), false);
+    }
   });
 });
