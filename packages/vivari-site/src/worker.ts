@@ -256,15 +256,21 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
   const styleHead =
     `\n  <style id="vivari-site-shell-enhancements">` +
     `html,body{max-width:100vw;overflow-x:hidden}#root{max-width:100vw;overflow-x:auto}` +
+    `.vivari-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}` +
     `.vivari-site-footer-pill{position:fixed;right:10px;bottom:30px;z-index:50;display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:calc(100vw - 20px);box-sizing:border-box;padding:3px 10px;border-radius:999px;font:500 11px/1.3 system-ui,-apple-system,sans-serif;background:rgba(16,20,24,.88);color:#9fb2c5;border:1px solid rgba(148,163,184,.28);backdrop-filter:blur(6px)}` +
     `.vivari-site-footer-pill a{color:#7fb2ff;text-decoration:none;white-space:nowrap}` +
     `.vivari-site-footer-pill a:hover{text-decoration:underline}` +
     `@media(max-width:768px){.vivari-site-mobile-hint{display:inline}}@media(min-width:769px){.vivari-site-mobile-hint{display:none}}` +
     `</style>\n`;
+  const boundarySummary = isZh
+    ? '本地边界：新建项目模板/编辑/终端与预览均在浏览器本地运行；外部 npm/Git 仓库导入需联网'
+    : 'Browser-local: New Project templates, editor, terminal & preview run locally; external npm/Git imports require network';
+  const semanticHeading = `<h1 class="vivari-sr-only">${escapeHtml(title)}</h1>`;
   const footerNav =
     `\n<footer class="vivari-site-footer-pill" aria-label="${isZh ? '法律与文档链接' : 'Legal and docs links'}">` +
     `<span class="vivari-site-mobile-hint">${isZh ? '建议桌面端使用 IDE' : 'Desktop recommended for IDE'}</span>` +
     (isZh ? `<span>IDE 界面为英文</span>` : '') +
+    `<span data-testid="vivari-runtime-boundary">${escapeHtml(boundarySummary)}</span>` +
     `<a href="/docs?lang=${langTag}">${isZh ? '文档' : 'Docs'}</a>` +
     `<a href="/terms?lang=${langTag}">${isZh ? '条款' : 'Terms'}</a>` +
     `<a href="/privacy?lang=${langTag}">${isZh ? '隐私' : 'Privacy'}</a>` +
@@ -279,6 +285,9 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
   }
   if (!out.includes('id="vivari-site-shell-enhancements"')) {
     out = out.replace(/<\/head>/i, () => `${styleHead}</head>`);
+  }
+  if (!/<h1\b/i.test(out) && /<body\b[^>]*>/i.test(out)) {
+    out = out.replace(/<body\b[^>]*>/i, (openTag) => `${openTag}\n${semanticHeading}`);
   }
   if (!out.includes('<footer class="vivari-site-footer-pill"')) {
     out = out.replace(/<\/body>/i, () => `${footerNav}</body>`);
