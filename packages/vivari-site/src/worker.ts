@@ -3,6 +3,7 @@ import { buildEmbedBridgeScript, EMBED_BRIDGE_SCRIPT_PATH, EMBED_RUNTIME_CONFIG_
 import { VIVARI_EMBED_PROTOCOL_VERSION } from './embed-bridge.ts';
 import { buildPreviewLauncherScript, PREVIEW_LAUNCHER_SCRIPT_PATH } from './preview-launcher-script.ts';
 import { buildPreviewServiceWorkerScript } from './preview-sw-script.ts';
+import { buildStudioMobileShellScript, STUDIO_MOBILE_SHELL_SCRIPT_PATH } from './studio-mobile-shell-script.ts';
 import { buildDocsPage, buildEmbedShell, buildLegalPage, buildStudioShell, escapeHtml, normalizeShellLocaleTag, readCookieShellLocale, resolveShellLocale, type VivariLegalDisclosureEnv, type VivariShellLocale } from './shells.ts';
 
 export interface StudioAssetsFetcher {
@@ -60,6 +61,16 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   if (pathname === PREVIEW_LAUNCHER_SCRIPT_PATH) {
     return withHeaders(bodyFor(buildPreviewLauncherScript()), 200, {
       ...VIVARI_HEADER_POLICY.baseline,
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+  }
+  if (pathname === STUDIO_MOBILE_SHELL_SCRIPT_PATH) {
+    return withHeaders(bodyFor(buildStudioMobileShellScript()), 200, {
+      ...VIVARI_HEADER_POLICY.baseline,
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-embedder-policy': 'require-corp',
+      'cross-origin-resource-policy': 'same-origin',
       'content-type': 'text/javascript; charset=utf-8',
       'cache-control': 'no-store',
     });
@@ -180,7 +191,18 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
 }
 
 const STATIC_PASSTHROUGH_PREFIXES = ['/embed'] as const;
-const STATIC_PASSTHROUGH_PATHS = new Set(['/health', '/robots.txt', '/sitemap.xml', '/favicon.ico', '/og-image.svg', '/terms', '/privacy', '/docs', '/pricing']);
+const STATIC_PASSTHROUGH_PATHS = new Set([
+  '/health',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/favicon.ico',
+  '/og-image.svg',
+  '/terms',
+  '/privacy',
+  '/docs',
+  '/pricing',
+  STUDIO_MOBILE_SHELL_SCRIPT_PATH,
+]);
 
 const MAX_STUDIO_HTML_BYTES = 512 * 1024;
 
@@ -255,27 +277,62 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `\n  <meta name="twitter:image" content="${escapeHtml(ogImageUrl)}" />\n`;
   const styleHead =
     `\n  <style id="vivari-site-shell-enhancements">` +
-    `html,body{max-width:100vw;overflow-x:hidden}#root{max-width:100vw;overflow-x:auto}` +
+    `html,body{height:100%;height:100dvh;margin:0;max-width:100vw;overflow:hidden}` +
+    `body{display:flex!important;flex-direction:column!important}` +
+    `#root{position:relative;flex:1 1 0%!important;min-height:0!important;height:auto!important;width:100%!important;max-width:100vw;overflow:hidden}` +
     `.vivari-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}` +
-    `.vivari-site-footer-pill{position:fixed;right:10px;bottom:30px;z-index:50;display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:calc(100vw - 20px);box-sizing:border-box;padding:3px 10px;border-radius:999px;font:500 11px/1.3 system-ui,-apple-system,sans-serif;background:rgba(16,20,24,.88);color:#9fb2c5;border:1px solid rgba(148,163,184,.28);backdrop-filter:blur(6px)}` +
+    `.vivari-mobile-panel-switcher{display:none;flex:0 0 auto;width:100%;max-width:100vw;box-sizing:border-box;background:#101418;border-top:1px solid rgba(148,163,184,.28);padding:4px 6px;gap:4px}` +
+    `.vivari-mobile-panel-tab{flex:1 1 0%;min-width:0;appearance:none;border:1px solid rgba(148,163,184,.24);border-radius:6px;background:rgba(30,41,59,.55);color:#cbd5e1;font:600 12px/1.3 system-ui,-apple-system,sans-serif;padding:7px 4px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}` +
+    `.vivari-mobile-panel-tab[aria-selected="true"]{background:#2563eb;border-color:#60a5fa;color:#ffffff}` +
+    `.vivari-mobile-panel-tab:focus-visible{outline:2px solid #60a5fa;outline-offset:1px}` +
+    `.vivari-site-footer-pill{position:relative;inset:auto;flex:0 0 auto;z-index:50;display:flex;align-items:center;justify-content:flex-end;gap:6px 10px;flex-wrap:wrap;width:100%;max-width:100vw;box-sizing:border-box;padding:5px 10px;border-top:1px solid rgba(148,163,184,.28);font:500 11px/1.35 system-ui,-apple-system,sans-serif;background:rgba(16,20,24,.96);color:#9fb2c5}` +
     `.vivari-site-footer-pill a{color:#7fb2ff;text-decoration:none;white-space:nowrap}` +
     `.vivari-site-footer-pill a:hover{text-decoration:underline}` +
-    `@media(max-width:768px){.vivari-site-mobile-hint{display:inline}}@media(min-width:769px){.vivari-site-mobile-hint{display:none}}` +
+    `.vivari-site-footer-pill a:focus-visible{outline:2px solid #60a5fa;outline-offset:2px;border-radius:3px}` +
+    `@media (max-width: 768px){` +
+    `.vivari-site-mobile-hint{display:inline}` +
+    `.vivari-site-footer-pill{justify-content:flex-start;padding:4px 8px;gap:4px 8px;font-size:11px}` +
+    `.vivari-site-footer-pill [data-testid="vivari-runtime-boundary"]{flex:1 1 100%;font-size:10px;line-height:1.3}` +
+    `html[data-vivari-workspace-open="true"] .vivari-mobile-panel-switcher{display:flex}` +
+    `#root > div > div.h-10.border-b{gap:6px!important;padding-left:8px!important;padding-right:6px!important;max-width:100vw!important;overflow:hidden!important}` +
+    `#root [data-slot="resizable-panel-group"] > [role="separator"]{display:none!important}` +
+    `html[data-vivari-mobile-panel="files"] #root div.w-12.border-r{width:36px!important;min-width:36px!important}` +
+    `html:not([data-vivari-mobile-panel]) #root div.w-12.border-r,html[data-vivari-mobile-panel="editor"] #root div.w-12.border-r,html[data-vivari-mobile-panel="preview"] #root div.w-12.border-r,html[data-vivari-mobile-panel="console"] #root div.w-12.border-r{display:none!important}` +
+    `#root #explorer > div,#root #center > div,#root #editor > div,#root #terminal > div,#root #preview > div{width:100%!important;max-width:100%!important;min-width:0!important}` +
+    `html[data-vivari-mobile-panel="files"] #root #explorer{display:flex!important;flex:1 1 100%!important;width:100%!important;max-width:100%!important;min-width:0!important}` +
+    `html[data-vivari-mobile-panel="files"] #root #center,html[data-vivari-mobile-panel="files"] #root #preview{display:none!important;flex:0 0 0%!important}` +
+    `html:not([data-vivari-mobile-panel]) #root #center,html[data-vivari-mobile-panel="editor"] #root #center{display:flex!important;flex:1 1 100%!important;width:100%!important;max-width:100%!important;min-width:0!important}` +
+    `html:not([data-vivari-mobile-panel]) #root #editor,html[data-vivari-mobile-panel="editor"] #root #editor{display:flex!important;flex:1 1 100%!important;height:100%!important;max-height:100%!important;min-height:0!important}` +
+    `html:not([data-vivari-mobile-panel]) #root #explorer,html:not([data-vivari-mobile-panel]) #root #terminal,html:not([data-vivari-mobile-panel]) #root #preview,html[data-vivari-mobile-panel="editor"] #root #explorer,html[data-vivari-mobile-panel="editor"] #root #terminal,html[data-vivari-mobile-panel="editor"] #root #preview{display:none!important;flex:0 0 0%!important}` +
+    `html[data-vivari-mobile-panel="preview"] #root #preview{display:flex!important;flex:1 1 100%!important;width:100%!important;max-width:100%!important;min-width:0!important}` +
+    `html[data-vivari-mobile-panel="preview"] #root #explorer,html[data-vivari-mobile-panel="preview"] #root #center{display:none!important;flex:0 0 0%!important}` +
+    `html[data-vivari-mobile-panel="console"] #root #center{display:flex!important;flex:1 1 100%!important;width:100%!important;max-width:100%!important;min-width:0!important}` +
+    `html[data-vivari-mobile-panel="console"] #root #terminal{display:flex!important;flex:1 1 100%!important;height:100%!important;max-height:100%!important;min-height:0!important}` +
+    `html[data-vivari-mobile-panel="console"] #root #explorer,html[data-vivari-mobile-panel="console"] #root #editor,html[data-vivari-mobile-panel="console"] #root #preview{display:none!important;flex:0 0 0%!important}` +
+    `}` +
+    `@media (min-width: 769px){.vivari-site-mobile-hint{display:none}}` +
     `</style>\n`;
   const boundarySummary = isZh
     ? '本地边界：新建项目模板/编辑/终端与预览均在浏览器本地运行；外部 npm/Git 仓库导入需联网'
     : 'Browser-local: New Project templates, editor, terminal & preview run locally; external npm/Git imports require network';
   const semanticHeading = `<h1 class="vivari-sr-only">${escapeHtml(title)}</h1>`;
+  const mobileSwitcherNav =
+    `\n<nav id="vivari-mobile-panel-switcher" data-testid="vivari-mobile-panel-switcher" class="vivari-mobile-panel-switcher" role="tablist" aria-label="${isZh ? '工作台面板切换' : 'Studio panel switcher'}">` +
+    `<button type="button" role="tab" class="vivari-mobile-panel-tab" data-vivari-panel-tab="files" aria-selected="false" tabindex="-1">${isZh ? '文件' : 'Files'}</button>` +
+    `<button type="button" role="tab" class="vivari-mobile-panel-tab" data-vivari-panel-tab="editor" aria-selected="true" tabindex="0">${isZh ? '编辑器' : 'Editor'}</button>` +
+    `<button type="button" role="tab" class="vivari-mobile-panel-tab" data-vivari-panel-tab="preview" aria-selected="false" tabindex="-1">${isZh ? '预览' : 'Preview'}</button>` +
+    `<button type="button" role="tab" class="vivari-mobile-panel-tab" data-vivari-panel-tab="console" aria-selected="false" tabindex="-1">${isZh ? '终端' : 'Console'}</button>` +
+    `</nav>`;
   const footerNav =
-    `\n<footer class="vivari-site-footer-pill" aria-label="${isZh ? '法律与文档链接' : 'Legal and docs links'}">` +
-    `<span class="vivari-site-mobile-hint">${isZh ? '建议桌面端使用 IDE' : 'Desktop recommended for IDE'}</span>` +
+    `${mobileSwitcherNav}\n<footer class="vivari-site-footer-pill" aria-label="${isZh ? '法律与文档链接' : 'Legal and docs links'}">` +
+    `<span class="vivari-site-mobile-hint">${isZh ? '单面板移动视图' : 'Mobile single-panel view'}</span>` +
     (isZh ? `<span>IDE 界面为英文</span>` : '') +
     `<span data-testid="vivari-runtime-boundary">${escapeHtml(boundarySummary)}</span>` +
     `<a href="/docs?lang=${langTag}">${isZh ? '文档' : 'Docs'}</a>` +
     `<a href="/terms?lang=${langTag}">${isZh ? '条款' : 'Terms'}</a>` +
     `<a href="/privacy?lang=${langTag}">${isZh ? '隐私' : 'Privacy'}</a>` +
     `<a href="${escapeHtml(toggleBase)}?lang=${isZh ? 'en' : 'zh-CN'}">${isZh ? 'EN' : '中文'}</a>` +
-    `</footer>\n`;
+    `</footer>\n<script type="module" src="${STUDIO_MOBILE_SHELL_SCRIPT_PATH}"></script>\n`;
   let out = html;
   if (/<html\b[^>]*\blang=/i.test(out)) {
     out = out.replace(/(<html\b[^>]*\blang=["'])[^"']*(['"])/i, `$1${langTag}$2`);

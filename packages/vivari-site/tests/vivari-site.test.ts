@@ -834,6 +834,7 @@ describe('static zero-node: import graph and pstack hygiene over packages/vivari
     'preview-launcher-script.ts',
     'embed-bridge.ts',
     'embed-bridge-script.ts',
+    'studio-mobile-shell-script.ts',
     'shells.ts',
     'worker.ts',
   ] as const;
@@ -1412,7 +1413,9 @@ describe('/embed/bridge.js payload behavior', () => {
     });
     assert.equal(studioAssetRes.status, 200);
     const studioHtml = await studioAssetRes.text();
-    assert.ok(studioHtml.includes('bottom:30px'));
+    assert.ok(studioHtml.includes('flex-direction:column!important'));
+    assert.ok(studioHtml.includes('.vivari-site-footer-pill{position:relative'));
+    assert.equal(studioHtml.includes('bottom:30px'), false);
     assert.ok(studioHtml.includes('href="/studio/?lang=zh-CN"'));
 
     const docsHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/docs?lang=en`), NO_ENV).text();
