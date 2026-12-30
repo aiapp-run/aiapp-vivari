@@ -295,6 +295,12 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `.vivari-site-footer-pill a:hover{text-decoration:underline}` +
     `.vivari-site-footer-pill a:focus-visible{outline:2px solid #60a5fa;outline-offset:2px;border-radius:3px}` +
     `#root > div > div.h-10.border-b [data-vivari-project-title="true"]:focus-visible{outline:2px solid #60a5fa;outline-offset:1px;border-radius:4px}` +
+    `[data-slot="dialog-content"]{max-height:calc(100dvh - 1.5rem)!important;overflow-y:auto!important;overflow-x:hidden!important}` +
+    `[data-slot="dialog-content"] > *{min-width:0}` +
+    `[data-slot="tabs"][data-orientation="horizontal"]{min-width:0;max-width:100%}` +
+    `[data-slot="tabs"][data-orientation="horizontal"] [data-slot="tabs-list"]{height:auto!important;min-height:2rem!important;max-width:100%!important;flex-wrap:wrap!important;justify-content:flex-start!important;align-items:center!important;align-content:flex-start!important;gap:6px 4px!important;overflow:visible!important}` +
+    `[data-slot="tabs"][data-orientation="horizontal"] [data-slot="tabs-list"] [data-slot="tabs-trigger"]{height:auto!important;min-height:1.75rem!important;flex:0 1 auto!important;padding:4px 6px!important}` +
+    `[data-slot="tabs"][data-orientation="horizontal"] [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"]::after{bottom:-2px!important}` +
     `@media (max-width: 768px){` +
     `.vivari-mobile-panel-switcher{padding:3px 6px;gap:4px}` +
     `.vivari-mobile-panel-tab{font-size:11.5px;line-height:1.2;padding:5px 4px}` +

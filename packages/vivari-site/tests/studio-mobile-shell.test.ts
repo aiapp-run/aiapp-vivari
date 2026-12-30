@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { handleVivariSiteFetch, handleVivariSiteRequest, type VivariSiteEnv } from '../src/worker.ts';
+
+const TEST_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(TEST_DIR, '..', '..', '..');
 
 const ORIGIN = 'https://vivari.aiapp.run';
 
@@ -533,5 +539,110 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     boundaryToggleBtn.keydown('Escape');
     assert.equal(dataset['vivariBoundaryExpanded'], 'false');
     assert.equal(boundaryToggleBtn.getAttribute('aria-expanded'), 'false');
+  });
+
+  it('overrides fixed h-8 on wrapped horizontal template TabsList in portal dialogs so wrapped category tabs never overlap template cards', async () => {
+    const studioHtmlWithStylesheet =
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+      '<link rel="stylesheet" crossorigin href="/assets/index-test.css">' +
+      '</head><body><div id="root"></div></body></html>';
+
+    const env: VivariSiteEnv = {
+      ASSETS: {
+        async fetch(request: Request): Promise<Response> {
+          const pathname = new URL(request.url).pathname;
+          if (pathname === '/' || pathname === '/index.html') {
+            return new Response(studioHtmlWithStylesheet, {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            });
+          }
+          return new Response('Not Found\n', { status: 404 });
+        },
+      },
+    };
+
+    const res = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=en`), env);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+
+    const styleMatch = /<style id="vivari-site-shell-enhancements">([\s\S]*?)<\/style>/i.exec(html);
+    assert.ok(styleMatch, 'expected #vivari-site-shell-enhancements stylesheet in studio HTML');
+    const css = styleMatch[1] ?? '';
+
+    const stylesheetPos = html.indexOf('/assets/index-test.css');
+    const enhancementPos = html.indexOf('id="vivari-site-shell-enhancements"');
+    assert.ok(
+      stylesheetPos >= 0 && enhancementPos > stylesheetPos,
+      'enhancement stylesheet must appear after the upstream Studio CSS link to override fixed h-8',
+    );
+
+    // Must not scope dialog/tabs overrides under #root because Base UI DialogPortal mounts under <body>
+    assert.equal(
+      /#root[^{]*\[data-slot="tabs-list"\]/i.test(css),
+      false,
+      'tabs-list override must not be scoped under #root so DialogPortal template pickers match',
+    );
+
+    const tabsListRule =
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\{([^}]*)\}/.exec(css);
+    assert.ok(tabsListRule, 'expected horizontal [data-slot="tabs-list"] override rule');
+    const tabsListBody = tabsListRule[1] ?? '';
+    assert.match(tabsListBody, /height:\s*auto!important/i);
+    assert.match(tabsListBody, /min-height:\s*2rem!important/i);
+    assert.match(tabsListBody, /flex-wrap:\s*wrap!important/i);
+    assert.match(tabsListBody, /max-width:\s*100%!important/i);
+    assert.match(tabsListBody, /gap:\s*6px 4px!important/i);
+    assert.match(tabsListBody, /overflow:\s*visible!important/i);
+
+    const tabsTriggerRule =
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\s+\[data-slot="tabs-trigger"\]\{([^}]*)\}/.exec(css);
+    assert.ok(tabsTriggerRule, 'expected horizontal [data-slot="tabs-trigger"] override rule');
+    const tabsTriggerBody = tabsTriggerRule[1] ?? '';
+    assert.match(tabsTriggerBody, /height:\s*auto!important/i);
+    assert.match(tabsTriggerBody, /min-height:\s*1\.75rem!important/i);
+    assert.match(tabsTriggerBody, /flex:\s*0 1 auto!important/i);
+
+    assert.match(
+      css,
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\[data-variant="line"\]\s+\[data-slot="tabs-trigger"\]::after\{[^}]*bottom:\s*-2px!important/i,
+      'active line indicator must sit snugly beneath wrapped tab rows without bleeding into cards below',
+    );
+    assert.match(
+      css,
+      /\[data-slot="dialog-content"\]\{[^}]*max-height:\s*calc\(100dvh - 1\.5rem\)!important[^}]*overflow-y:\s*auto!important[^}]*overflow-x:\s*hidden!important/i,
+      'dialog content must scroll vertically within narrow/zoomed viewports without horizontal overflow',
+    );
+
+    // When the built local studio bundle is present, verify injection against the real built index.html too
+    const builtIndexPath = join(REPO_ROOT, '.local', 'studio-dist', 'index.html');
+    if (existsSync(builtIndexPath)) {
+      const builtHtml = readFileSync(builtIndexPath, 'utf8');
+      const builtEnv: VivariSiteEnv = {
+        ASSETS: {
+          async fetch(request: Request): Promise<Response> {
+            const pathname = new URL(request.url).pathname;
+            if (pathname === '/' || pathname === '/index.html') {
+              return new Response(builtHtml, {
+                status: 200,
+                headers: { 'content-type': 'text/html; charset=utf-8' },
+              });
+            }
+            return new Response('Not Found\n', { status: 404 });
+          },
+        },
+      };
+      const builtRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/`), builtEnv);
+      assert.equal(builtRes.status, 200);
+      const enhancedBuiltHtml = await builtRes.text();
+      const builtCssPos = enhancedBuiltHtml.indexOf('rel="stylesheet"');
+      const builtEnhancePos = enhancedBuiltHtml.indexOf('id="vivari-site-shell-enhancements"');
+      assert.ok(builtCssPos >= 0 && builtEnhancePos > builtCssPos);
+      assert.ok(
+        enhancedBuiltHtml.includes(
+          '[data-slot="tabs"][data-orientation="horizontal"] [data-slot="tabs-list"]{height:auto!important;min-height:2rem!important;',
+        ),
+      );
+    }
   });
 });
