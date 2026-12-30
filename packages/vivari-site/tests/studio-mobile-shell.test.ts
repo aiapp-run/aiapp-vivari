@@ -541,7 +541,7 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.equal(boundaryToggleBtn.getAttribute('aria-expanded'), 'false');
   });
 
-  it('overrides fixed h-8 on wrapped horizontal template TabsList in portal dialogs so wrapped category tabs never overlap template cards', async () => {
+  it('scopes template-picker dialog/tabs overrides strictly to wrapped .flex-wrap TabsList and prevents 320px truncation of category tabs & language labels', async () => {
     const studioHtmlWithStylesheet =
       '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
       '<link rel="stylesheet" crossorigin href="/assets/index-test.css">' +
@@ -584,9 +584,26 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
       'tabs-list override must not be scoped under #root so DialogPortal template pickers match',
     );
 
+    // Must NOT globally match unrelated dialogs or non-wrapped horizontal tabs (e.g. ImportRemoteDialog)
+    assert.equal(
+      /\[data-slot="dialog-content"\]\{/i.test(css),
+      false,
+      'must not apply broad global override to every [data-slot="dialog-content"]',
+    );
+    assert.equal(
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\{/i.test(css),
+      false,
+      'must not apply broad global override to non-wrapped horizontal tabs',
+    );
+    assert.equal(
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\{/i.test(css),
+      false,
+      'must not override non-wrapped [data-slot="tabs-list"] (e.g. ImportRemoteDialog GitHub/npm tabs)',
+    );
+
     const tabsListRule =
-      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\{([^}]*)\}/.exec(css);
-    assert.ok(tabsListRule, 'expected horizontal [data-slot="tabs-list"] override rule');
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\.flex-wrap\{([^}]*)\}/.exec(css);
+    assert.ok(tabsListRule, 'expected scoped horizontal [data-slot="tabs-list"].flex-wrap override rule');
     const tabsListBody = tabsListRule[1] ?? '';
     assert.match(tabsListBody, /height:\s*auto!important/i);
     assert.match(tabsListBody, /min-height:\s*2rem!important/i);
@@ -596,22 +613,40 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.match(tabsListBody, /overflow:\s*visible!important/i);
 
     const tabsTriggerRule =
-      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\s+\[data-slot="tabs-trigger"\]\{([^}]*)\}/.exec(css);
-    assert.ok(tabsTriggerRule, 'expected horizontal [data-slot="tabs-trigger"] override rule');
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\.flex-wrap\s+\[data-slot="tabs-trigger"\]\{([^}]*)\}/.exec(css);
+    assert.ok(tabsTriggerRule, 'expected scoped horizontal [data-slot="tabs-list"].flex-wrap [data-slot="tabs-trigger"] rule');
     const tabsTriggerBody = tabsTriggerRule[1] ?? '';
     assert.match(tabsTriggerBody, /height:\s*auto!important/i);
     assert.match(tabsTriggerBody, /min-height:\s*1\.75rem!important/i);
-    assert.match(tabsTriggerBody, /flex:\s*0 1 auto!important/i);
+    assert.match(tabsTriggerBody, /flex:\s*0 0 auto!important/i);
+    assert.match(tabsTriggerBody, /white-space:\s*nowrap!important/i);
+    assert.match(tabsTriggerBody, /overflow:\s*visible!important/i);
+    assert.match(tabsTriggerBody, /text-overflow:\s*clip!important/i);
+    assert.match(tabsTriggerBody, /scroll-margin-block:\s*12px/i);
 
     assert.match(
       css,
-      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\[data-variant="line"\]\s+\[data-slot="tabs-trigger"\]::after\{[^}]*bottom:\s*-2px!important/i,
+      /\[data-slot="tabs"\]\[data-orientation="horizontal"\]\s+\[data-slot="tabs-list"\]\[data-variant="line"\]\.flex-wrap\s+\[data-slot="tabs-trigger"\]::after\{[^}]*bottom:\s*-2px!important/i,
       'active line indicator must sit snugly beneath wrapped tab rows without bleeding into cards below',
     );
     assert.match(
       css,
-      /\[data-slot="dialog-content"\]\{[^}]*max-height:\s*calc\(100dvh - 1\.5rem\)!important[^}]*overflow-y:\s*auto!important[^}]*overflow-x:\s*hidden!important/i,
-      'dialog content must scroll vertically within narrow/zoomed viewports without horizontal overflow',
+      /\[data-slot="dialog-content"\]:has\(\[data-slot="tabs-list"\]\.flex-wrap\)\{[^}]*max-height:\s*calc\(100dvh - 1\.5rem\)!important[^}]*overflow-y:\s*auto!important[^}]*overflow-x:\s*hidden!important/i,
+      'template picker dialog content must scroll vertically within narrow/zoomed viewports without horizontal overflow',
+    );
+    const narrowMediaStart = css.indexOf('@media (max-width: 380px){');
+    const wideMediaStart = css.indexOf('@media (min-width: 769px){');
+    assert.ok(narrowMediaStart >= 0 && wideMediaStart > narrowMediaStart, 'expected @media (max-width: 380px) block');
+    const narrowMediaCss = css.slice(narrowMediaStart, wideMediaStart);
+    assert.match(
+      narrowMediaCss,
+      /\[data-slot="dialog-content"\]:has\(\[data-slot="tabs-list"\]\.flex-wrap\)\s*>\s*div\.grid\.grid-cols-2\{grid-template-columns:minmax\(0,1fr\)!important\}/i,
+      'template card grid must stack cleanly at <=380px so JavaScript/TypeScript labels never truncate to JavaSc…/TypeScr…',
+    );
+    assert.match(
+      narrowMediaCss,
+      /\[data-slot="dialog-content"\]:has\(\[data-slot="tabs-list"\]\.flex-wrap\)\s*>\s*div\.grid\.grid-cols-2\s*>\s*button\s+\.truncate\{[^}]*overflow:\s*visible!important[^}]*text-overflow:\s*clip!important/i,
+      'template card labels must not clip with ellipsis on 320px narrow viewports',
     );
 
     // When the built local studio bundle is present, verify injection against the real built index.html too
@@ -640,7 +675,7 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
       assert.ok(builtCssPos >= 0 && builtEnhancePos > builtCssPos);
       assert.ok(
         enhancedBuiltHtml.includes(
-          '[data-slot="tabs"][data-orientation="horizontal"] [data-slot="tabs-list"]{height:auto!important;min-height:2rem!important;',
+          '[data-slot="tabs"][data-orientation="horizontal"] [data-slot="tabs-list"].flex-wrap{width:100%!important;height:auto!important;min-height:2rem!important;',
         ),
       );
     }
