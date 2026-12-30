@@ -371,13 +371,22 @@ function readSafeVivariField(raw: unknown, maxLen: number): string | undefined {
   return trimmed;
 }
 
+const SAFE_VIVARI_EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+
+function readSafeVivariSupportEmail(raw: unknown): string | undefined {
+  const val = readSafeVivariField(raw, 254);
+  if (!val || !SAFE_VIVARI_EMAIL_RE.test(val)) return undefined;
+  return val;
+}
+
 function safeVivariHubOrigin(raw: unknown): string | undefined {
   const val = readSafeVivariField(raw, 256);
   if (!val) return undefined;
   try {
     const parsed = new URL(val);
+    const host = parsed.hostname.toLowerCase();
     const isLoopback =
-      parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]';
+      host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host.endsWith('.localhost');
     if (
       (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) ||
       parsed.username !== '' ||
@@ -460,16 +469,42 @@ export function buildLegalPage(
   const text = (value: string): string => escapeHtml(value);
   const operatorName = readSafeVivariField(env?.OPERATOR_LEGAL_NAME, 160);
   const operatorAddress = readSafeVivariField(env?.OPERATOR_ADDRESS, 280);
-  const supportEmail = readSafeVivariField(env?.OPERATOR_SUPPORT_EMAIL, 254);
+  const supportEmail = readSafeVivariSupportEmail(env?.OPERATOR_SUPPORT_EMAIL);
   const hub = safeVivariHubOrigin(env?.COMPLIANCE_HUB_ORIGIN);
   const effectiveLine = isZh ? '生效日期：2026-01-01' : 'Effective Date: 2026-01-01';
+  const emailLinkHtml = supportEmail
+    ? `<a href="mailto:${text(supportEmail)}">${text(supportEmail)}</a>`
+    : '';
+  const hubSupportLinkHtml = hub
+    ? `<a href="${text(`${hub}/support?lang=${isZh ? 'zh' : 'en'}`)}">${text(isZh ? '支持与合规中心' : 'Support & Compliance Center')}</a>`
+    : '';
+  const contactPartZh =
+    emailLinkHtml && hubSupportLinkHtml
+      ? `客服与隐私/DMCA 联系：${emailLinkHtml} · ${hubSupportLinkHtml}。`
+      : emailLinkHtml
+        ? `客服与隐私/DMCA 联系邮箱：${emailLinkHtml}。`
+        : hubSupportLinkHtml
+          ? `隐私导出/删除（GDPR/CCPA/PIPL）与合规支持入口：${hubSupportLinkHtml}。`
+          : '当前自托管实例尚未配置对外支持邮箱或合规中心；部署运营方可通过环境变量 <code>OPERATOR_SUPPORT_EMAIL</code> 或 <code>COMPLIANCE_HUB_ORIGIN</code> 配置隐私与滥用举报渠道。';
+  const contactPartEn =
+    emailLinkHtml && hubSupportLinkHtml
+      ? `Support, privacy (GDPR/CCPA/PIPL), &amp; DMCA contact: ${emailLinkHtml} · ${hubSupportLinkHtml}. `
+      : emailLinkHtml
+        ? `Support, privacy (GDPR/CCPA/PIPL), &amp; DMCA contact: ${emailLinkHtml}. `
+        : hubSupportLinkHtml
+          ? `Support, privacy (GDPR/CCPA/PIPL), &amp; compliance inquiries: ${hubSupportLinkHtml}. `
+          : 'No support email or compliance hub is configured on this self-hosted deployment yet; the deployment operator configures privacy and abuse contacts via <code>OPERATOR_SUPPORT_EMAIL</code> and/or <code>COMPLIANCE_HUB_ORIGIN</code>. ';
   const operatorBodyHtml = isZh
     ? `${text(
-        `${operatorName ? `运营主体：${operatorName}${operatorAddress ? `（注册地址：${operatorAddress}）` : ''}。` : '运营主体：独立部署的 Vivari 工作台实例（由部署方负责运营与合规）。'}${supportEmail ? `客服与隐私/DMCA 联系邮箱：${supportEmail}。` : '如需隐私导出/删除（GDPR/CCPA/PIPL）或滥用举报，请联系当前部署方公示的支持渠道。'}本工作台包含 Monaco Editor (MIT)、xterm.js (MIT) 与 Vite (MIT) 等开源组件，完整许可与嵌入协议见 `,
-      )}<a href="/docs?lang=${lang}">/docs</a>。`
+        operatorName
+          ? `运营主体：${operatorName}${operatorAddress ? `（注册地址：${operatorAddress}）` : ''}。`
+          : '运营主体：独立部署的 Vivari 工作台实例（由部署方负责运营与合规）。',
+      )}${contactPartZh}${text('本工作台包含 Monaco Editor (MIT)、xterm.js (MIT) 与 Vite (MIT) 等开源组件，完整许可与嵌入协议见 ')}<a href="/docs?lang=${lang}">/docs</a>。`
     : `${text(
-        `${operatorName ? `Operating entity: ${operatorName}${operatorAddress ? ` (Address: ${operatorAddress})` : ''}. ` : 'Operating entity: Independently operated Vivari Studio deployment. '}${supportEmail ? `Support, privacy (GDPR/CCPA/PIPL), & DMCA contact: ${supportEmail}. ` : 'For privacy export/erasure (GDPR/CCPA/PIPL) or abuse reports, contact the deploying operator via its published support channel. '}Includes open-source components such as Monaco Editor (MIT), xterm.js (MIT), and Vite (MIT); full attributions and embed specs are published at `,
-      )}<a href="/docs?lang=${lang}">/docs</a>.`;
+        operatorName
+          ? `Operating entity: ${operatorName}${operatorAddress ? ` (Address: ${operatorAddress})` : ''}. `
+          : 'Operating entity: Independently operated Vivari Studio deployment. ',
+      )}${contactPartEn}${text('Includes open-source components such as Monaco Editor (MIT), xterm.js (MIT), and Vite (MIT); full attributions and embed specs are published at ')}<a href="/docs?lang=${lang}">/docs</a>.`;
   const hubBanner = hub
     ? isZh
       ? `<p class="hub-banner">完整平台商户披露、计费退款与合规中心：<a href="${text(`${hub}/${doc}?lang=zh`)}">${text(`${hub}/${doc}`)}</a></p>`

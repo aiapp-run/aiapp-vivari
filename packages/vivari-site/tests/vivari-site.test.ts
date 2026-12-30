@@ -1378,15 +1378,40 @@ describe('/embed/bridge.js payload behavior', () => {
     assert.equal(hubRes.status, 200);
     const hubHtml = await hubRes.text();
     assert.ok(hubHtml.includes('https://hub.example.test/terms?lang=en'));
+    assert.ok(hubHtml.includes('href="https://hub.example.test/support?lang=en"'));
+    assert.ok(hubHtml.includes('Support &amp; Compliance Center'));
     assert.ok(hubHtml.includes('Acme IDE Inc.'));
-    assert.ok(hubHtml.includes('ops@example.test'));
+    assert.ok(hubHtml.includes('href="mailto:ops@example.test"'));
+
+    // Loopback *.localhost compliance hub origin (used in local Mode 2 sandbox) is accepted safely
+    const sandboxRes = handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=zh-CN`), {
+      COMPLIANCE_HUB_ORIGIN: 'http://domon.aiapp.localhost:21909',
+      OPERATOR_SUPPORT_EMAIL: 'sandbox-support@domon.local',
+    });
+    assert.equal(sandboxRes.status, 200);
+    const sandboxHtml = await sandboxRes.text();
+    assert.ok(sandboxHtml.includes('href="http://domon.aiapp.localhost:21909/privacy?lang=zh"'));
+    assert.ok(sandboxHtml.includes('href="http://domon.aiapp.localhost:21909/support?lang=zh"'));
+    assert.ok(sandboxHtml.includes('href="mailto:sandbox-support@domon.local"'));
+
+    // Unconfigured OSS default renders honest deployment-operator env copy without dangling contact promises
+    const unconfiguredEnHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=en`), NO_ENV).text();
+    assert.equal(unconfiguredEnHtml.includes('mailto:'), false);
+    assert.ok(unconfiguredEnHtml.includes('OPERATOR_SUPPORT_EMAIL'));
+    assert.ok(unconfiguredEnHtml.includes('COMPLIANCE_HUB_ORIGIN'));
+    const unconfiguredZhHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=zh-CN`), NO_ENV).text();
+    assert.equal(unconfiguredZhHtml.includes('mailto:'), false);
+    assert.ok(unconfiguredZhHtml.includes('OPERATOR_SUPPORT_EMAIL'));
+    assert.ok(unconfiguredZhHtml.includes('COMPLIANCE_HUB_ORIGIN'));
 
     const badHubRes = handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=en`), {
       COMPLIANCE_HUB_ORIGIN: 'javascript:alert(1)',
+      OPERATOR_SUPPORT_EMAIL: 'invalid-email-no-domain',
     });
     assert.equal(badHubRes.status, 200);
     const badHubHtml = await badHubRes.text();
     assert.equal(badHubHtml.includes('javascript:'), false);
+    assert.equal(badHubHtml.includes('mailto:'), false);
     assert.equal(badHubHtml.includes('<p class="hub-banner">'), false);
 
     const oversizedRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/`), {

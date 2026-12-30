@@ -92,6 +92,14 @@ export interface StartVivariSiteServerOptions {
   /** Built official Studio static bundle directory; serves `/`, `/studio/*`,
    * `/sw.js`, and bundled assets when present. */
   readonly studioAssetsDir?: string;
+  /** Optional Compliance Hub origin injected at startup (falls back to process.env). */
+  readonly complianceHubOrigin?: string;
+  /** Optional operator legal name injected at startup (falls back to process.env). */
+  readonly operatorLegalName?: string;
+  /** Optional operator registered address injected at startup (falls back to process.env). */
+  readonly operatorAddress?: string;
+  /** Optional operator support email injected at startup (falls back to process.env). */
+  readonly operatorSupportEmail?: string;
 }
 
 export interface VivariSiteServer {
@@ -307,12 +315,16 @@ export async function startVivariSiteServer(options: StartVivariSiteServerOption
     throw new Error('The Vivari site server requires a port between 0 and 65535.');
   }
   const embedAllowedOrigins = options.embedAllowedOrigins ?? process.env[EMBED_ALLOWED_ORIGINS_VAR];
+  const complianceHubOrigin = options.complianceHubOrigin ?? process.env['COMPLIANCE_HUB_ORIGIN'];
+  const operatorLegalName = options.operatorLegalName ?? process.env['OPERATOR_LEGAL_NAME'];
+  const operatorAddress = options.operatorAddress ?? process.env['OPERATOR_ADDRESS'];
+  const operatorSupportEmail = options.operatorSupportEmail ?? process.env['OPERATOR_SUPPORT_EMAIL'];
   const env: VivariSiteEnv = {
     [EMBED_ALLOWED_ORIGINS_VAR]: embedAllowedOrigins,
-    ...(process.env['COMPLIANCE_HUB_ORIGIN'] ? { COMPLIANCE_HUB_ORIGIN: process.env['COMPLIANCE_HUB_ORIGIN'] } : {}),
-    ...(process.env['OPERATOR_LEGAL_NAME'] ? { OPERATOR_LEGAL_NAME: process.env['OPERATOR_LEGAL_NAME'] } : {}),
-    ...(process.env['OPERATOR_ADDRESS'] ? { OPERATOR_ADDRESS: process.env['OPERATOR_ADDRESS'] } : {}),
-    ...(process.env['OPERATOR_SUPPORT_EMAIL'] ? { OPERATOR_SUPPORT_EMAIL: process.env['OPERATOR_SUPPORT_EMAIL'] } : {}),
+    ...(complianceHubOrigin ? { COMPLIANCE_HUB_ORIGIN: complianceHubOrigin } : {}),
+    ...(operatorLegalName ? { OPERATOR_LEGAL_NAME: operatorLegalName } : {}),
+    ...(operatorAddress ? { OPERATOR_ADDRESS: operatorAddress } : {}),
+    ...(operatorSupportEmail ? { OPERATOR_SUPPORT_EMAIL: operatorSupportEmail } : {}),
     ...(options.studioAssetsDir && existsSync(options.studioAssetsDir)
       ? { ASSETS: createLocalStudioAssetsFetcher(options.studioAssetsDir) }
       : {}),
