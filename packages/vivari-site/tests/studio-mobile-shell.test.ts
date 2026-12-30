@@ -365,4 +365,173 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
       assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
     }
   });
+
+  it('compacts mobile footer/status bar into a single horizontal bar with bilingual boundary tooltip and expandable long project titles', async () => {
+    const env = studioAssetsEnv();
+    const enRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=en`), env);
+    assert.equal(enRes.status, 200);
+    const enHtml = await enRes.text();
+
+    // Compact single-row mobile footer & compact status bar rules on <= 768px
+    assert.match(enHtml, /\.vivari-site-footer-pill\{[^}]*flex-wrap:\s*nowrap/i);
+    assert.match(enHtml, /#root > div > div\.h-6\{height:20px!important/);
+    assert.match(enHtml, /data-testid="vivari-boundary-toggle"/);
+    assert.ok(enHtml.includes('class="vivari-site-footer-links"'));
+    assert.ok(enHtml.includes('data-vivari-title-expanded="true"'));
+
+    const zhRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=zh-CN`), env);
+    assert.equal(zhRes.status, 200);
+    const zhHtml = await zhRes.text();
+    assert.ok(zhHtml.includes('data-testid="vivari-boundary-toggle"'));
+    assert.ok(zhHtml.includes('IDE 界面为英文'));
+    assert.ok(zhHtml.includes('本地 · EN'));
+    assert.ok(zhHtml.includes('href="/docs?lang=zh-CN" target="_blank" rel="noopener noreferrer"'));
+
+    // Runtime verification: truncated long project name on 375px + compact boundary toggle
+    const scriptRes = handleVivariSiteRequest(new Request(`${ORIGIN}/studio-mobile-shell.js`), {});
+    const scriptSource = await scriptRes.text();
+
+    interface MockMobileNode {
+      textContent: string;
+      parentElement: MockMobileNode | null;
+      getAttribute(name: string): string | null;
+      setAttribute(name: string, val: string): void;
+      addEventListener(type: string, fn: (ev: unknown) => void): void;
+      click(): void;
+      keydown(key: string): void;
+    }
+
+    const makeMockNode = (initialText = ''): MockMobileNode => {
+      const attrs = new Map<string, string>();
+      const listeners = new Map<string, Array<(ev: unknown) => void>>();
+      return {
+        textContent: initialText,
+        parentElement: null,
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, val: string) => {
+          attrs.set(name, val);
+        },
+        addEventListener: (type: string, fn: (ev: unknown) => void) => {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        click() {
+          for (const fn of listeners.get('click') ?? []) fn({});
+        },
+        keydown(key: string) {
+          for (const fn of listeners.get('keydown') ?? []) fn({ key, preventDefault() {} });
+        },
+      };
+    };
+
+    const headerBar = makeMockNode();
+    const longName = 'sandbox-audit-1230-very-long-project-name-for-mobile-truncation-check';
+    const projectTitleEl = makeMockNode(longName);
+    projectTitleEl.parentElement = headerBar;
+    const boundaryToggleBtn = makeMockNode('本地 · EN');
+    const dataset: Record<string, string> = {};
+    let homeOverlayVisible = false;
+    let resizeCount = 0;
+    const observerRef: { cb: (() => void) | null } = { cb: null };
+
+    const mockTab = {
+      getAttribute: (n: string) => (n === 'data-vivari-panel-tab' ? 'editor' : null),
+      setAttribute() {},
+      addEventListener() {},
+      focus() {},
+    };
+    const mockDocument = {
+      readyState: 'complete',
+      documentElement: { lang: 'zh-CN', dataset },
+      getElementById(id: string) {
+        if (id === 'vivari-mobile-panel-switcher') {
+          return { querySelectorAll: () => [mockTab], addEventListener() {} };
+        }
+        if (id === 'root' || id === 'center' || id === 'editor') return { id };
+        return null;
+      },
+      querySelector(sel: string) {
+        if (sel.includes('z-40')) return homeOverlayVisible ? { className: 'absolute inset-0 z-40' } : null;
+        if (sel.includes('div.truncate')) return projectTitleEl;
+        if (sel.includes('vivari-boundary-toggle')) return boundaryToggleBtn;
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener() {},
+    };
+    const mockWindow = {
+      innerWidth: 375,
+      addEventListener() {},
+      dispatchEvent(ev: { type?: string }) {
+        if (ev.type === 'resize') resizeCount += 1;
+        return true;
+      },
+      requestAnimationFrame(fn: () => void) {
+        fn();
+        return 1;
+      },
+      setTimeout(fn: () => void) {
+        fn();
+        return 1;
+      },
+    };
+    class MockMutationObserver {
+      constructor(cb: () => void) {
+        observerRef.cb = cb;
+      }
+      observe() {}
+    }
+    class MockEvent {
+      readonly type: string;
+      constructor(type: string) {
+        this.type = type;
+      }
+    }
+
+    const runner = new Function('window', 'document', 'MutationObserver', 'Event', scriptSource);
+    runner(mockWindow, mockDocument, MockMutationObserver, MockEvent);
+
+    // 1. Long project name gets full tooltip, role=button, tabindex=0, and starts collapsed
+    assert.equal(projectTitleEl.getAttribute('title'), longName);
+    assert.equal(projectTitleEl.getAttribute('data-vivari-project-title'), 'true');
+    assert.equal(projectTitleEl.getAttribute('role'), 'button');
+    assert.equal(projectTitleEl.getAttribute('tabindex'), '0');
+    assert.equal(projectTitleEl.getAttribute('aria-expanded'), 'false');
+    assert.ok((projectTitleEl.getAttribute('aria-label') ?? '').includes(longName));
+
+    // 2. Tap expands full project title cleanly on both title element and header bar
+    projectTitleEl.click();
+    assert.equal(projectTitleEl.getAttribute('data-vivari-title-expanded'), 'true');
+    assert.equal(headerBar.getAttribute('data-vivari-title-expanded'), 'true');
+    assert.equal(projectTitleEl.getAttribute('aria-expanded'), 'true');
+    assert.ok(resizeCount > 0, 'expanding project title must trigger layout resize for Monaco/xterm');
+
+    // 3. Escape collapses expanded title; Enter re-expands it
+    projectTitleEl.keydown('Escape');
+    assert.equal(projectTitleEl.getAttribute('data-vivari-title-expanded'), 'false');
+    assert.equal(headerBar.getAttribute('data-vivari-title-expanded'), 'false');
+
+    projectTitleEl.keydown('Enter');
+    assert.equal(projectTitleEl.getAttribute('data-vivari-title-expanded'), 'true');
+
+    // 4. Returning to Home automatically collapses expanded title; project rename updates tooltip
+    homeOverlayVisible = true;
+    observerRef.cb?.();
+    assert.equal(projectTitleEl.getAttribute('data-vivari-title-expanded'), 'false');
+    assert.equal(headerBar.getAttribute('data-vivari-title-expanded'), 'false');
+
+    homeOverlayVisible = false;
+    projectTitleEl.textContent = 'renamed-workspace-mobile-full-title-2026';
+    observerRef.cb?.();
+    assert.equal(projectTitleEl.getAttribute('title'), 'renamed-workspace-mobile-full-title-2026');
+
+    // 5. Compact boundary toggle button expands/collapses bilingual boundary detail cleanly
+    boundaryToggleBtn.click();
+    assert.equal(dataset['vivariBoundaryExpanded'], 'true');
+    assert.equal(boundaryToggleBtn.getAttribute('aria-expanded'), 'true');
+    boundaryToggleBtn.keydown('Escape');
+    assert.equal(dataset['vivariBoundaryExpanded'], 'false');
+    assert.equal(boundaryToggleBtn.getAttribute('aria-expanded'), 'false');
+  });
 });

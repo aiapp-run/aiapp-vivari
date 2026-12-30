@@ -86,6 +86,73 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       }
     };
 
+    const isZhLang = () =>
+      String((document.documentElement && document.documentElement.lang) || '').toLowerCase().startsWith('zh');
+
+    const setTitleExpanded = (titleEl, expanded) => {
+      if (!titleEl) return;
+      const val = expanded ? 'true' : 'false';
+      titleEl.setAttribute('data-vivari-title-expanded', val);
+      titleEl.setAttribute('aria-expanded', val);
+      if (titleEl.parentElement && typeof titleEl.parentElement.setAttribute === 'function') {
+        titleEl.parentElement.setAttribute('data-vivari-title-expanded', val);
+      }
+    };
+
+    const syncProjectTitle = (workspaceOpen) => {
+      if (typeof document.querySelector !== 'function') return;
+      const titleEl =
+        document.querySelector('#root > div > div.h-10.border-b > div.truncate') ||
+        document.querySelector('#root > div > div.h-10.border-b > div.flex-1');
+      if (!titleEl) return;
+      const fullTitle = String(titleEl.textContent || '').trim();
+      if (fullTitle.length > 0) {
+        if (titleEl.getAttribute('title') !== fullTitle) {
+          titleEl.setAttribute('title', fullTitle);
+        }
+        const label = isZhLang()
+          ? '项目名称：' + fullTitle + '（点击展开或收起完整名称）'
+          : 'Project name: ' + fullTitle + ' (activate to expand or collapse full title)';
+        if (titleEl.getAttribute('aria-label') !== label) {
+          titleEl.setAttribute('aria-label', label);
+        }
+      }
+      if (titleEl.getAttribute('data-vivari-project-title') !== 'true') {
+        titleEl.setAttribute('data-vivari-project-title', 'true');
+      }
+      if (titleEl.getAttribute('role') !== 'button') {
+        titleEl.setAttribute('role', 'button');
+      }
+      if (titleEl.getAttribute('tabindex') !== '0') {
+        titleEl.setAttribute('tabindex', '0');
+      }
+      if (!workspaceOpen) {
+        setTitleExpanded(titleEl, false);
+      } else if (titleEl.getAttribute('aria-expanded') === null) {
+        setTitleExpanded(titleEl, false);
+      }
+      if (titleEl.getAttribute('data-vivari-title-bound') !== 'true' && typeof titleEl.addEventListener === 'function') {
+        titleEl.setAttribute('data-vivari-title-bound', 'true');
+        const toggleTitle = () => {
+          const next = titleEl.getAttribute('data-vivari-title-expanded') !== 'true';
+          setTitleExpanded(titleEl, next);
+          notifyLayoutResize();
+        };
+        titleEl.addEventListener('click', toggleTitle);
+        titleEl.addEventListener('keydown', (event) => {
+          const key = event && typeof event.key === 'string' ? event.key : '';
+          if (key === 'Enter' || key === ' ') {
+            event.preventDefault?.();
+            toggleTitle();
+          } else if (key === 'Escape' && titleEl.getAttribute('data-vivari-title-expanded') === 'true') {
+            event.preventDefault?.();
+            setTitleExpanded(titleEl, false);
+            notifyLayoutResize();
+          }
+        });
+      }
+    };
+
     const syncWorkspaceState = () => {
       const open = isWorkspaceOpen();
       document.documentElement.dataset.vivariWorkspaceOpen = open ? 'true' : 'false';
@@ -93,6 +160,7 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
         document.documentElement.dataset.vivariMobilePanel = activePanel;
       }
       syncTabAttributes();
+      syncProjectTitle(open);
     };
 
     const selectPanel = (panel, focusTab) => {
@@ -151,11 +219,34 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       link.setAttribute('rel', 'noopener noreferrer');
     }
 
+    const boundaryToggle =
+      typeof document.querySelector === 'function'
+        ? document.querySelector('footer.vivari-site-footer-pill [data-testid="vivari-boundary-toggle"]')
+        : null;
+    if (boundaryToggle && typeof boundaryToggle.addEventListener === 'function') {
+      const setBoundaryExpanded = (expanded) => {
+        const val = expanded ? 'true' : 'false';
+        document.documentElement.dataset.vivariBoundaryExpanded = val;
+        boundaryToggle.setAttribute('aria-expanded', val);
+        notifyLayoutResize();
+      };
+      boundaryToggle.addEventListener('click', () => {
+        setBoundaryExpanded(document.documentElement.dataset.vivariBoundaryExpanded !== 'true');
+      });
+      boundaryToggle.addEventListener('keydown', (event) => {
+        const key = event && typeof event.key === 'string' ? event.key : '';
+        if (key === 'Escape' && document.documentElement.dataset.vivariBoundaryExpanded === 'true') {
+          event.preventDefault?.();
+          setBoundaryExpanded(false);
+        }
+      });
+    }
+
     window.addEventListener('resize', syncWorkspaceState, { passive: true });
     const root = document.getElementById('root');
     if (typeof MutationObserver === 'function' && root) {
       const observer = new MutationObserver(syncWorkspaceState);
-      observer.observe(root, { childList: true, subtree: true });
+      observer.observe(root, { childList: true, subtree: true, characterData: true });
     }
   };
 
