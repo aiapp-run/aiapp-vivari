@@ -437,7 +437,7 @@ export function buildDocsPage(locale: VivariShellLocale, canonicalUrl?: string):
 <meta name="twitter:title" content="${text(title)}">
 <meta name="twitter:description" content="${text(lead)}">${canonicalTags}
 <title>${text(title)}</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4;line-height:1.65}main{max-width:48rem;margin:0 auto;padding:2.5rem 1.25rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.5rem;margin:0 0 .4rem}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 .4rem}code{background:#1d242c;padding:.1em .4em;border-radius:4px}a{color:#7fb2ff}.lang-pill{font-size:.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none;white-space:nowrap;flex-shrink:0}nav{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:.88rem}</style>
+<style>*,*::before,*::after{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4;line-height:1.65}main{max-width:min(48rem,100%);margin:0 auto;padding:2.5rem 1.25rem;overflow-wrap:anywhere;word-break:break-word}.vivari-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;max-width:100%}h1{font-size:1.5rem;margin:0 0 .4rem;max-width:100%;overflow-wrap:anywhere;word-break:break-word}p{max-width:100%;overflow-wrap:anywhere;word-break:break-word}p.lead{color:#9fb2c5;margin-top:0}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}h2{font-size:1.05rem;margin:0 0 .4rem;max-width:100%;overflow-wrap:anywhere;word-break:break-word}code{background:#1d242c;padding:.1em .4em;border-radius:4px;max-width:100%;overflow-wrap:anywhere;word-break:break-word}a{color:#7fb2ff;max-width:100%;overflow-wrap:anywhere;word-break:break-word}.lang-pill{font-size:.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none;white-space:nowrap;flex-shrink:0}nav{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:.88rem;max-width:100%}</style>
 </head>
 <body>
 <main>
@@ -505,10 +505,18 @@ export function buildLegalPage(
           ? `Operating entity: ${operatorName}${operatorAddress ? ` (Address: ${operatorAddress})` : ''}. `
           : 'Operating entity: Independently operated Vivari Studio deployment. ',
       )}${contactPartEn}${text('Includes open-source components such as Monaco Editor (MIT), xterm.js (MIT), and Vite (MIT); full attributions and embed specs are published at ')}<a href="/docs?lang=${lang}">/docs</a>.`;
+  const hubLinkLabel =
+    doc === 'terms'
+      ? isZh
+        ? '查看平台服务条款'
+        : 'View Platform Terms'
+      : isZh
+        ? '查看平台隐私政策'
+        : 'View Platform Privacy Policy';
   const hubBanner = hub
     ? isZh
-      ? `<p class="hub-banner">完整平台商户披露、计费退款与合规中心：<a href="${text(`${hub}/${doc}?lang=zh`)}">${text(`${hub}/${doc}`)}</a></p>`
-      : `<p class="hub-banner">Full platform merchant, billing, refund, and compliance hub: <a href="${text(`${hub}/${doc}?lang=en`)}">${text(`${hub}/${doc}`)}</a></p>`
+      ? `<p class="hub-banner">完整平台商户披露、计费退款与合规中心：<a href="${text(`${hub}/${doc}?lang=zh`)}">${text(hubLinkLabel)}</a></p>`
+      : `<p class="hub-banner">Full platform merchant, billing, refund, and compliance hub: <a href="${text(`${hub}/${doc}?lang=en`)}">${text(hubLinkLabel)}</a></p>`
     : '';
   const ogImageUrl =
     canonicalUrl && canonicalUrl.trim() !== ''
@@ -539,7 +547,7 @@ export function buildLegalPage(
 <meta name="twitter:title" content="${text(copy.title)}">
 <meta name="twitter:description" content="${text(copy.lead)}">${canonicalTags}
 <title>${text(copy.title)}</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4;line-height:1.65}main{max-width:48rem;margin:0 auto;padding:2.5rem 1.25rem}.vivari-head{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.55rem;margin:0 0 0.4rem}p.lead{color:#9fb2c5;margin-top:0}.meta{color:#7c90a5;font-size:.85rem;margin:-.3rem 0 1rem}.hub-banner{border:1px solid rgba(127,178,255,.4);background:rgba(59,130,246,.12);border-radius:10px;padding:.75rem 1rem;margin-bottom:1rem;font-size:.9rem}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 0.4rem}a{color:#7fb2ff}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none;white-space:nowrap;flex-shrink:0}.vivari-legal{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:0.88rem}</style>
+<style>*,*::before,*::after{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;background:#101418;color:#e8eef4;line-height:1.65}main{max-width:min(48rem,100%);margin:0 auto;padding:2.5rem 1.25rem;overflow-wrap:anywhere;word-break:break-word}.vivari-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;max-width:100%}h1{font-size:1.55rem;margin:0 0 0.4rem;max-width:100%;overflow-wrap:anywhere;word-break:break-word}p{max-width:100%;overflow-wrap:anywhere;word-break:break-word}p.lead{color:#9fb2c5;margin-top:0}.meta{color:#7c90a5;font-size:.85rem;margin:-.3rem 0 1rem}.hub-banner{border:1px solid rgba(127,178,255,.4);background:rgba(59,130,246,.12);border-radius:10px;padding:.75rem 1rem;margin-bottom:1rem;font-size:.9rem;max-width:100%;overflow-wrap:anywhere;word-break:break-word}section{border:1px solid #232c36;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}h2{font-size:1.05rem;margin:0 0 0.4rem;max-width:100%;overflow-wrap:anywhere;word-break:break-word}code{background:#1d242c;padding:.1em .4em;border-radius:4px;max-width:100%;overflow-wrap:anywhere;word-break:break-word}a{color:#7fb2ff;max-width:100%;overflow-wrap:anywhere;word-break:break-word}.lang-pill{font-size:0.82rem;border:1px solid #2b3846;border-radius:999px;padding:3px 10px;text-decoration:none;white-space:nowrap;flex-shrink:0}.vivari-legal{display:flex;gap:14px;flex-wrap:wrap;margin-top:1.5rem;padding-top:1rem;border-top:1px solid #232c36;font-size:0.88rem;max-width:100%}</style>
 </head>
 <body>
 <main>

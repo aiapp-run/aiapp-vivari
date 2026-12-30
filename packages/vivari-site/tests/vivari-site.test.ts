@@ -1377,11 +1377,32 @@ describe('/embed/bridge.js payload behavior', () => {
     });
     assert.equal(hubRes.status, 200);
     const hubHtml = await hubRes.text();
-    assert.ok(hubHtml.includes('https://hub.example.test/terms?lang=en'));
+    assert.ok(hubHtml.includes('<a href="https://hub.example.test/terms?lang=en">View Platform Terms</a>'));
+    assert.equal(hubHtml.includes('>https://hub.example.test/terms<'), false);
     assert.ok(hubHtml.includes('href="https://hub.example.test/support?lang=en"'));
     assert.ok(hubHtml.includes('Support &amp; Compliance Center'));
     assert.ok(hubHtml.includes('Acme IDE Inc.'));
     assert.ok(hubHtml.includes('href="mailto:ops@example.test"'));
+    assert.match(hubHtml, /\.vivari-head\{[^}]*flex-wrap:wrap/);
+    assert.match(hubHtml, /\.hub-banner\{[^}]*max-width:100%;overflow-wrap:anywhere;word-break:break-word/);
+    assert.match(hubHtml, /section\{[^}]*max-width:100%;overflow-wrap:anywhere;word-break:break-word/);
+    assert.match(hubHtml, /main\{[^}]*overflow-wrap:anywhere;word-break:break-word/);
+    assert.match(hubHtml, /a\{[^}]*max-width:100%;overflow-wrap:anywhere;word-break:break-word/);
+    assert.match(hubHtml, /code\{[^}]*max-width:100%;overflow-wrap:anywhere;word-break:break-word/);
+    assert.doesNotMatch(hubHtml, /overflow\s*:\s*hidden/i);
+
+    const enPrivacyHubRes = handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=en`), {
+      COMPLIANCE_HUB_ORIGIN: 'https://hub.example.test',
+      OPERATOR_SUPPORT_EMAIL: 'ops@example.test',
+    });
+    assert.equal(enPrivacyHubRes.status, 200);
+    const enPrivacyHubHtml = await enPrivacyHubRes.text();
+    assert.ok(
+      enPrivacyHubHtml.includes(
+        '<a href="https://hub.example.test/privacy?lang=en">View Platform Privacy Policy</a>',
+      ),
+    );
+    assert.equal(enPrivacyHubHtml.includes('>https://hub.example.test/privacy<'), false);
 
     // Loopback *.localhost compliance hub origin (used in local Mode 2 sandbox) is accepted safely
     const sandboxRes = handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=zh-CN`), {
@@ -1390,9 +1411,28 @@ describe('/embed/bridge.js payload behavior', () => {
     });
     assert.equal(sandboxRes.status, 200);
     const sandboxHtml = await sandboxRes.text();
-    assert.ok(sandboxHtml.includes('href="http://domon.aiapp.localhost:21909/privacy?lang=zh"'));
+    assert.ok(
+      sandboxHtml.includes(
+        '<a href="http://domon.aiapp.localhost:21909/privacy?lang=zh">查看平台隐私政策</a>',
+      ),
+    );
+    assert.equal(sandboxHtml.includes('>http://domon.aiapp.localhost:21909/privacy<'), false);
     assert.ok(sandboxHtml.includes('href="http://domon.aiapp.localhost:21909/support?lang=zh"'));
+    assert.ok(sandboxHtml.includes('支持与合规中心'));
     assert.ok(sandboxHtml.includes('href="mailto:sandbox-support@domon.local"'));
+
+    const zhTermsSandboxRes = handleVivariSiteRequest(new Request(`${ORIGIN}/terms?lang=zh-CN`), {
+      COMPLIANCE_HUB_ORIGIN: 'http://domon.aiapp.localhost:21909',
+      OPERATOR_SUPPORT_EMAIL: 'sandbox-support@domon.local',
+    });
+    assert.equal(zhTermsSandboxRes.status, 200);
+    const zhTermsSandboxHtml = await zhTermsSandboxRes.text();
+    assert.ok(
+      zhTermsSandboxHtml.includes(
+        '<a href="http://domon.aiapp.localhost:21909/terms?lang=zh">查看平台服务条款</a>',
+      ),
+    );
+    assert.equal(zhTermsSandboxHtml.includes('>http://domon.aiapp.localhost:21909/terms<'), false);
 
     // Unconfigured OSS default renders honest deployment-operator env copy without dangling contact promises
     const unconfiguredEnHtml = await handleVivariSiteRequest(new Request(`${ORIGIN}/privacy?lang=en`), NO_ENV).text();
