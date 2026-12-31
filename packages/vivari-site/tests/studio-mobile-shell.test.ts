@@ -649,6 +649,28 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
       'template card labels must not clip with ellipsis on 320px narrow viewports',
     );
 
+    // Sticky footer scoped strictly to the template picker dialog so Cancel/Create stay visible & clickable on 320x700
+    assert.equal(
+      /\[data-slot="dialog-footer"\]\{[^}]*position:\s*sticky/i.test(css.replace(/\[data-slot="dialog-content"\]:has\(\[data-slot="tabs-list"\]\.flex-wrap\)\s+\[data-slot="dialog-footer"\]\{[^}]*\}/g, '')),
+      false,
+      'sticky dialog-footer override must not globally apply to unrelated dialogs',
+    );
+    const stickyFooterRule =
+      /\[data-slot="dialog-content"\]:has\(\[data-slot="tabs-list"\]\.flex-wrap\)\s+\[data-slot="dialog-footer"\]\{([^}]*)\}/.exec(css);
+    assert.ok(stickyFooterRule, 'expected scoped sticky [data-slot="dialog-footer"] rule for template picker dialog');
+    const stickyFooterBody = stickyFooterRule[1] ?? '';
+    assert.match(stickyFooterBody, /position:\s*sticky!important/i);
+    assert.match(stickyFooterBody, /bottom:\s*0!important/i);
+    assert.match(stickyFooterBody, /z-index:\s*2/i);
+    assert.match(stickyFooterBody, /padding-top:\s*0\.75rem!important/i);
+    assert.match(stickyFooterBody, /background:\s*var\(--background,var\(--popover,#09090b\)\)!important/i);
+    assert.match(stickyFooterBody, /border-top:\s*1px solid var\(--border,rgba\(148,163,184,0\.2\)\)!important/i);
+    assert.match(
+      narrowMediaCss,
+      /\[data-slot="dialog-content"\]:has\(\[data-slot="tabs-list"\]\.flex-wrap\)\s+\[data-slot="dialog-footer"\]\{[^}]*flex-direction:\s*row!important[^}]*justify-content:\s*flex-end!important/i,
+      'narrow 320px template dialog footer should keep Cancel/Create compact in a single row',
+    );
+
     // When the built local studio bundle is present, verify injection against the real built index.html too
     const builtIndexPath = join(REPO_ROOT, '.local', 'studio-dist', 'index.html');
     if (existsSync(builtIndexPath)) {
