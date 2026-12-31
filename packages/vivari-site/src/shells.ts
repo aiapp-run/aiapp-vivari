@@ -166,6 +166,33 @@ export function vivariShellCopy(locale: VivariShellLocale): Readonly<ShellCopy> 
   return SHELL_COPY[locale];
 }
 
+function buildCanonicalHeadMeta(canonicalUrl?: string): { readonly ogImageUrl: string; readonly canonicalTags: string } {
+  const trimmed = canonicalUrl?.trim() ?? '';
+  if (trimmed === '') {
+    return { ogImageUrl: '', canonicalTags: '' };
+  }
+  let baseUrl = trimmed;
+  let ogImageUrl = '';
+  try {
+    const parsed = new URL(trimmed);
+    baseUrl = `${parsed.origin}${parsed.pathname}`;
+    ogImageUrl = `${parsed.origin}/og-image.svg`;
+  } catch {
+    const qIdx = trimmed.search(/[?#]/);
+    baseUrl = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx);
+  }
+  const canonicalTags =
+    `\n<link rel="canonical" href="${escapeHtml(trimmed)}">` +
+    `\n<link rel="alternate" hreflang="en" href="${escapeHtml(baseUrl)}">` +
+    `\n<link rel="alternate" hreflang="zh-CN" href="${escapeHtml(`${baseUrl}?lang=zh-CN`)}">` +
+    `\n<link rel="alternate" hreflang="x-default" href="${escapeHtml(baseUrl)}">` +
+    `\n<meta property="og:url" content="${escapeHtml(trimmed)}">` +
+    (ogImageUrl
+      ? `\n<meta property="og:image" content="${escapeHtml(ogImageUrl)}">\n<meta name="twitter:image" content="${escapeHtml(ogImageUrl)}">`
+      : '');
+  return { ogImageUrl, canonicalTags };
+}
+
 /** The standalone Studio face at `/` and `/studio/*`: static bilingual HTML,
  * readable without JavaScript, carrying zero private data and zero inline
  * handlers, with a plain metadata link to the root preview worker. */
@@ -173,20 +200,7 @@ export function buildStudioShell(locale: VivariShellLocale, canonicalUrl?: strin
   const copy = vivariShellCopy(locale);
   const lang = escapeHtml(locale);
   const text = (value: string): string => escapeHtml(value);
-  const ogImageUrl =
-    canonicalUrl && canonicalUrl.trim() !== ''
-      ? (() => {
-          try {
-            return `${new URL(canonicalUrl).origin}/og-image.svg`;
-          } catch {
-            return '';
-          }
-        })()
-      : '';
-  const canonicalTags =
-    canonicalUrl && canonicalUrl.trim() !== ''
-      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<link rel="alternate" hreflang="en" href="${text(`${canonicalUrl}?lang=en`)}">\n<link rel="alternate" hreflang="zh-CN" href="${text(`${canonicalUrl}?lang=zh-CN`)}">\n<link rel="alternate" hreflang="x-default" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">${ogImageUrl ? `\n<meta property="og:image" content="${text(ogImageUrl)}">\n<meta name="twitter:image" content="${text(ogImageUrl)}">` : ''}`
-      : '';
+  const { ogImageUrl, canonicalTags } = buildCanonicalHeadMeta(canonicalUrl);
   return `<!doctype html>
 <html lang="${locale}">
 <head>
@@ -408,20 +422,7 @@ export function buildDocsPage(locale: VivariShellLocale, canonicalUrl?: string):
   const lead = isZh
     ? '浏览器本地全栈 IDE、隔离预览 Service Worker 与免费本地执行说明。'
     : 'Browser-local full-stack IDE, clientId-routed preview Service Worker, and local runtime notes.';
-  const ogImageUrl =
-    canonicalUrl && canonicalUrl.trim() !== ''
-      ? (() => {
-          try {
-            return `${new URL(canonicalUrl).origin}/og-image.svg`;
-          } catch {
-            return '';
-          }
-        })()
-      : '';
-  const canonicalTags =
-    canonicalUrl && canonicalUrl.trim() !== ''
-      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<link rel="alternate" hreflang="en" href="${text(`${canonicalUrl}?lang=en`)}">\n<link rel="alternate" hreflang="zh-CN" href="${text(`${canonicalUrl}?lang=zh-CN`)}">\n<link rel="alternate" hreflang="x-default" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">${ogImageUrl ? `\n<meta property="og:image" content="${text(ogImageUrl)}">\n<meta name="twitter:image" content="${text(ogImageUrl)}">` : ''}`
-      : '';
+  const { ogImageUrl, canonicalTags } = buildCanonicalHeadMeta(canonicalUrl);
   return `<!doctype html>
 <html lang="${locale}">
 <head>
@@ -518,20 +519,7 @@ export function buildLegalPage(
       ? `<p class="hub-banner">完整平台商户披露、计费退款与合规中心：<a href="${text(`${hub}/${doc}?lang=zh`)}">${text(hubLinkLabel)}</a></p>`
       : `<p class="hub-banner">Full platform merchant, billing, refund, and compliance hub: <a href="${text(`${hub}/${doc}?lang=en`)}">${text(hubLinkLabel)}</a></p>`
     : '';
-  const ogImageUrl =
-    canonicalUrl && canonicalUrl.trim() !== ''
-      ? (() => {
-          try {
-            return `${new URL(canonicalUrl).origin}/og-image.svg`;
-          } catch {
-            return '';
-          }
-        })()
-      : '';
-  const canonicalTags =
-    canonicalUrl && canonicalUrl.trim() !== ''
-      ? `\n<link rel="canonical" href="${text(canonicalUrl)}">\n<link rel="alternate" hreflang="en" href="${text(`${canonicalUrl}?lang=en`)}">\n<link rel="alternate" hreflang="zh-CN" href="${text(`${canonicalUrl}?lang=zh-CN`)}">\n<link rel="alternate" hreflang="x-default" href="${text(canonicalUrl)}">\n<meta property="og:url" content="${text(canonicalUrl)}">${ogImageUrl ? `\n<meta property="og:image" content="${text(ogImageUrl)}">\n<meta name="twitter:image" content="${text(ogImageUrl)}">` : ''}`
-      : '';
+  const { ogImageUrl, canonicalTags } = buildCanonicalHeadMeta(canonicalUrl);
   return `<!doctype html>
 <html lang="${locale}">
 <head>

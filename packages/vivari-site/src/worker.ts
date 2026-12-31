@@ -130,7 +130,8 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
     });
   }
   if (pathname === '/docs' || pathname === '/pricing') {
-    const canonicalUrl = `${url.origin}/docs`;
+    const baseUrl = `${url.origin}/docs`;
+    const canonicalUrl = normalizedLangQuery === 'zh' ? `${baseUrl}?lang=zh-CN` : baseUrl;
     return withHeaders(
       bodyFor(buildDocsPage(locale, canonicalUrl)),
       200,
@@ -146,7 +147,8 @@ export function handleVivariSiteRequest(request: Request, env: VivariSiteEnv): R
   }
   if (pathname === '/terms' || pathname === '/privacy') {
     const doc = pathname === '/terms' ? 'terms' : 'privacy';
-    const canonicalUrl = `${url.origin}/${doc}`;
+    const baseUrl = `${url.origin}/${doc}`;
+    const canonicalUrl = normalizedLangQuery === 'zh' ? `${baseUrl}?lang=zh-CN` : baseUrl;
     return withHeaders(
       bodyFor(buildLegalPage(doc, locale, canonicalUrl, env)),
       200,
@@ -263,7 +265,7 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `\n  <meta name="description" content="${escapeHtml(desc)}" />` +
     `\n  <meta name="robots" content="index, follow" />` +
     `\n  <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />` +
-    `\n  <link rel="alternate" hreflang="en" href="${escapeHtml(`${canonicalUrl}?lang=en`)}" />` +
+    `\n  <link rel="alternate" hreflang="en" href="${escapeHtml(canonicalUrl)}" />` +
     `\n  <link rel="alternate" hreflang="zh-CN" href="${escapeHtml(`${canonicalUrl}?lang=zh-CN`)}" />` +
     `\n  <link rel="alternate" hreflang="x-default" href="${escapeHtml(canonicalUrl)}" />` +
     `\n  <meta property="og:type" content="website" />` +

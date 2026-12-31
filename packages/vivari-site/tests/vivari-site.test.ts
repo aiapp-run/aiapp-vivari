@@ -1309,6 +1309,9 @@ describe('/embed/bridge.js payload behavior', () => {
       const enHtml = await enRes.text();
       assert.match(enHtml, /<html lang="en">/);
       assert.ok(enHtml.includes(`<link rel="canonical" href="${ORIGIN}${path}">`));
+      assert.ok(enHtml.includes(`<link rel="alternate" hreflang="en" href="${ORIGIN}${path}">`));
+      assert.ok(enHtml.includes(`<link rel="alternate" hreflang="zh-CN" href="${ORIGIN}${path}?lang=zh-CN">`));
+      assert.ok(enHtml.includes(`<link rel="alternate" hreflang="x-default" href="${ORIGIN}${path}">`));
       assert.ok(enHtml.includes(`<meta property="og:url" content="${ORIGIN}${path}">`));
       assert.ok(enHtml.includes('href="/studio/?lang=en"'));
       const enSiblingPath = path === '/terms' ? '/privacy?lang=en' : '/terms?lang=en';
@@ -1317,15 +1320,31 @@ describe('/embed/bridge.js payload behavior', () => {
       assert.equal(/\son\w+\s*=/i.test(enHtml), false);
       assert.equal(/domon/i.test(enHtml), false);
 
-      const zhQueryRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}?lang=zh-CN`), NO_ENV);
-      assert.equal(zhQueryRes.status, 200);
-      assert.equal(zhQueryRes.headers.get('cache-control'), 'private, no-store');
-      assert.match(zhQueryRes.headers.get('set-cookie') ?? '', /^aiapp_locale=zh-CN;/);
-      const zhHtml = await zhQueryRes.text();
-      assert.match(zhHtml, /<html lang="zh">/);
-      assert.ok(zhHtml.includes('href="/studio/?lang=zh-CN"'));
-      const siblingPath = path === '/terms' ? '/privacy?lang=zh-CN' : '/terms?lang=zh-CN';
-      assert.ok(zhHtml.includes(`href="${siblingPath}"`), `expected sibling link ${siblingPath}`);
+      const enQueryRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}?lang=en`), NO_ENV);
+      assert.equal(enQueryRes.status, 200);
+      assert.equal(enQueryRes.headers.get('link'), `<${ORIGIN}${path}>; rel="canonical"`);
+      const enQueryHtml = await enQueryRes.text();
+      assert.ok(enQueryHtml.includes(`<link rel="canonical" href="${ORIGIN}${path}">`));
+      assert.ok(enQueryHtml.includes(`<meta property="og:url" content="${ORIGIN}${path}">`));
+
+      for (const zhQuery of ['zh-CN', 'zh']) {
+        const zhQueryRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}?lang=${zhQuery}`), NO_ENV);
+        assert.equal(zhQueryRes.status, 200);
+        assert.equal(zhQueryRes.headers.get('cache-control'), 'private, no-store');
+        assert.match(zhQueryRes.headers.get('set-cookie') ?? '', /^aiapp_locale=zh-CN;/);
+        assert.equal(zhQueryRes.headers.get('link'), `<${ORIGIN}${path}?lang=zh-CN>; rel="canonical"`);
+        const zhHtml = await zhQueryRes.text();
+        assert.match(zhHtml, /<html lang="zh">/);
+        assert.ok(zhHtml.includes(`<link rel="canonical" href="${ORIGIN}${path}?lang=zh-CN">`));
+        assert.ok(zhHtml.includes(`<meta property="og:url" content="${ORIGIN}${path}?lang=zh-CN">`));
+        assert.ok(zhHtml.includes(`<link rel="alternate" hreflang="en" href="${ORIGIN}${path}">`));
+        assert.ok(zhHtml.includes(`<link rel="alternate" hreflang="zh-CN" href="${ORIGIN}${path}?lang=zh-CN">`));
+        assert.ok(zhHtml.includes(`<link rel="alternate" hreflang="x-default" href="${ORIGIN}${path}">`));
+        assert.equal(zhHtml.includes('?lang=zh-CN?lang='), false);
+        assert.ok(zhHtml.includes('href="/studio/?lang=zh-CN"'));
+        const siblingPath = path === '/terms' ? '/privacy?lang=zh-CN' : '/terms?lang=zh-CN';
+        assert.ok(zhHtml.includes(`href="${siblingPath}"`), `expected sibling link ${siblingPath}`);
+      }
 
       const zhHeaderRes = handleVivariSiteRequest(
         new Request(`${ORIGIN}${path}`, { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } }),
@@ -1366,9 +1385,36 @@ describe('/embed/bridge.js payload behavior', () => {
   });
 
   it('serves /docs, wires COMPLIANCE_HUB_ORIGIN & OPERATOR_* fail-closed, and bounds studio ASSETS HTML reads', async () => {
+    const docsDefaultRes = handleVivariSiteRequest(new Request(`${ORIGIN}/docs`), NO_ENV);
+    assert.equal(docsDefaultRes.status, 200);
+    assert.equal(docsDefaultRes.headers.get('link'), `<${ORIGIN}/docs>; rel="canonical"`);
+    const docsDefaultHtml = await docsDefaultRes.text();
+    assert.ok(docsDefaultHtml.includes(`<link rel="canonical" href="${ORIGIN}/docs">`));
+    assert.ok(docsDefaultHtml.includes(`<meta property="og:url" content="${ORIGIN}/docs">`));
+    assert.ok(docsDefaultHtml.includes(`<link rel="alternate" hreflang="en" href="${ORIGIN}/docs">`));
+    assert.ok(docsDefaultHtml.includes(`<link rel="alternate" hreflang="zh-CN" href="${ORIGIN}/docs?lang=zh-CN">`));
+    assert.ok(docsDefaultHtml.includes(`<link rel="alternate" hreflang="x-default" href="${ORIGIN}/docs">`));
+
     const docsRes = handleVivariSiteRequest(new Request(`${ORIGIN}/docs?lang=en`), NO_ENV);
     assert.equal(docsRes.status, 200);
-    assert.match(await docsRes.text(), /Vivari Studio — Documentation/);
+    assert.equal(docsRes.headers.get('link'), `<${ORIGIN}/docs>; rel="canonical"`);
+    const docsEnHtml = await docsRes.text();
+    assert.match(docsEnHtml, /Vivari Studio — Documentation/);
+    assert.ok(docsEnHtml.includes(`<link rel="canonical" href="${ORIGIN}/docs">`));
+    assert.ok(docsEnHtml.includes(`<meta property="og:url" content="${ORIGIN}/docs">`));
+
+    for (const zhQuery of ['zh-CN', 'zh']) {
+      const docsZhRes = handleVivariSiteRequest(new Request(`${ORIGIN}/docs?lang=${zhQuery}`), NO_ENV);
+      assert.equal(docsZhRes.status, 200);
+      assert.equal(docsZhRes.headers.get('link'), `<${ORIGIN}/docs?lang=zh-CN>; rel="canonical"`);
+      const docsZhHtml = await docsZhRes.text();
+      assert.ok(docsZhHtml.includes(`<link rel="canonical" href="${ORIGIN}/docs?lang=zh-CN">`));
+      assert.ok(docsZhHtml.includes(`<meta property="og:url" content="${ORIGIN}/docs?lang=zh-CN">`));
+      assert.ok(docsZhHtml.includes(`<link rel="alternate" hreflang="en" href="${ORIGIN}/docs">`));
+      assert.ok(docsZhHtml.includes(`<link rel="alternate" hreflang="zh-CN" href="${ORIGIN}/docs?lang=zh-CN">`));
+      assert.ok(docsZhHtml.includes(`<link rel="alternate" hreflang="x-default" href="${ORIGIN}/docs">`));
+      assert.equal(docsZhHtml.includes('?lang=zh-CN?lang='), false);
+    }
 
     const hubRes = handleVivariSiteRequest(new Request(`${ORIGIN}/terms?lang=en`), {
       COMPLIANCE_HUB_ORIGIN: 'https://hub.example.test',
