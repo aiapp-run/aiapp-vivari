@@ -1199,4 +1199,659 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     bodyObserver.cb([{ addedNodes: [], removedNodes: [templatePortal] }]);
     assert.equal(portalObserver.disconnected, true, 'portal MutationObserver must disconnect when portal unmounts');
   });
+
+  it('unifies mobile single-panel controls at <=768px (hides redundant topbar pane toggles) and restores full desktop controls at >=769px', async () => {
+    const env = studioAssetsEnv();
+    const res = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=zh-CN`), env);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const styleMatch = /<style id="vivari-site-shell-enhancements">([\s\S]*?)<\/style>/i.exec(html);
+    assert.ok(styleMatch, 'expected #vivari-site-shell-enhancements stylesheet');
+    const css = styleMatch[1] ?? '';
+
+    const mobileMediaStart = css.indexOf('@media (max-width: 768px){');
+    const narrowMediaStart = css.indexOf('@media (max-width: 380px){');
+    assert.ok(mobileMediaStart >= 0 && narrowMediaStart > mobileMediaStart);
+    const mobileCss = css.slice(mobileMediaStart, narrowMediaStart);
+    const beforeMobileCss = css.slice(0, mobileMediaStart);
+
+    // Must hide redundant desktop split-pane toggles & divider strictly inside @media (max-width: 768px) when workspace is open
+    assert.ok(
+      mobileCss.includes('html[data-vivari-workspace-open="true"] #root > div > div.h-10.border-b button[aria-label="Toggle Sidebar"]'),
+      'mobile single-panel CSS must hide Toggle Sidebar when workspace is open',
+    );
+    assert.ok(
+      mobileCss.includes('html[data-vivari-workspace-open="true"] #root > div > div.h-10.border-b button[aria-label="Toggle Panel"]'),
+      'mobile single-panel CSS must hide Toggle Panel when workspace is open',
+    );
+    assert.ok(
+      mobileCss.includes('html[data-vivari-workspace-open="true"] #root > div > div.h-10.border-b button[aria-label="Toggle Preview"]'),
+      'mobile single-panel CSS must hide Toggle Preview when workspace is open',
+    );
+    assert.ok(
+      mobileCss.includes('html[data-vivari-workspace-open="true"] #root > div > div.h-10.border-b div[aria-hidden="true"].w-px{display:none!important}'),
+      'mobile single-panel CSS must hide the orphaned vertical divider next to hidden pane toggles',
+    );
+    // Desktop (>=769px) must NEVER hide these toggles
+    assert.equal(
+      beforeMobileCss.includes('Toggle Sidebar') || beforeMobileCss.includes('Toggle Panel') || beforeMobileCss.includes('Toggle Preview'),
+      false,
+      'desktop viewport (>=769px) must keep topbar pane toggle controls visible',
+    );
+
+    // Runtime verification across mobile (375px / 768px) <-> desktop (769px / 1280px)
+    const scriptRes = handleVivariSiteRequest(new Request(`${ORIGIN}/studio-mobile-shell.js`), {});
+    const scriptSource = await scriptRes.text();
+
+    const makeStatefulBtn = (label: string, panelId: string, mounted: Set<string>, clickLog: string[]) => {
+      const attrs = new Map<string, string>([['aria-label', label]]);
+      const listeners = new Map<string, Array<(ev: unknown) => void>>();
+      return {
+        getAttribute(name: string) {
+          if (name === 'aria-pressed') return mounted.has(panelId) ? 'true' : 'false';
+          return attrs.get(name) ?? null;
+        },
+        setAttribute(name: string, val: string) {
+          attrs.set(name, val);
+        },
+        addEventListener(type: string, fn: (ev: unknown) => void) {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        click() {
+          clickLog.push(label);
+          if (mounted.has(panelId)) mounted.delete(panelId);
+          else mounted.add(panelId);
+          for (const fn of listeners.get('click') ?? []) fn({});
+        },
+      };
+    };
+
+    const mountedPanels = new Set<string>(['center', 'editor']);
+    const toggleClickLog: string[] = [];
+    const toggleButtons: Record<string, ReturnType<typeof makeStatefulBtn>> = {
+      'Toggle Sidebar': makeStatefulBtn('Toggle Sidebar', 'explorer', mountedPanels, toggleClickLog),
+      'Toggle Panel': makeStatefulBtn('Toggle Panel', 'terminal', mountedPanels, toggleClickLog),
+      'Toggle Preview': makeStatefulBtn('Toggle Preview', 'preview', mountedPanels, toggleClickLog),
+    };
+
+    const makeTab = (panel: string) => {
+      const attrs = new Map<string, string>([['data-vivari-panel-tab', panel]]);
+      const listeners = new Map<string, Array<(ev: unknown) => void>>();
+      return {
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, val: string) => {
+          attrs.set(name, val);
+        },
+        addEventListener: (type: string, fn: (ev: unknown) => void) => {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        click() {
+          for (const fn of listeners.get('click') ?? []) fn({});
+        },
+        focus() {},
+      };
+    };
+    const tabs = ['files', 'editor', 'preview', 'console'].map(makeTab);
+    const dataset: Record<string, string> = {};
+    const observerRef: { cb: (() => void) | null } = { cb: null };
+    const windowListeners = new Map<string, Array<() => void>>();
+
+    const mockWindow = {
+      innerWidth: 375,
+      addEventListener(type: string, fn: () => void) {
+        const list = windowListeners.get(type) ?? [];
+        list.push(fn);
+        windowListeners.set(type, list);
+      },
+      dispatchEvent: () => true,
+      requestAnimationFrame(fn: () => void) {
+        fn();
+        return 1;
+      },
+      setTimeout(fn: () => void) {
+        fn();
+        return 1;
+      },
+    };
+    const mockDocument = {
+      readyState: 'complete',
+      documentElement: { lang: 'zh-CN', dataset },
+      getElementById(id: string) {
+        if (id === 'vivari-mobile-panel-switcher') {
+          return { querySelectorAll: () => tabs, addEventListener() {} };
+        }
+        if (id === 'root') return {};
+        return mountedPanels.has(id) ? { id } : null;
+      },
+      querySelector(sel: string) {
+        for (const [label, btn] of Object.entries(toggleButtons)) {
+          if (sel.includes(label)) return btn;
+        }
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener() {},
+    };
+    class MockMutationObserver {
+      constructor(cb: () => void) {
+        observerRef.cb = cb;
+      }
+      observe() {}
+    }
+    class MockEvent {
+      readonly type: string;
+      constructor(type: string) {
+        this.type = type;
+      }
+    }
+
+    const runner = new Function('window', 'document', 'MutationObserver', 'Event', scriptSource);
+    runner(mockWindow, mockDocument, MockMutationObserver, MockEvent);
+
+    // 1. Mobile single-panel mode active at 375px; bottom tabs mount & switch panels cleanly via hidden toggle buttons
+    assert.equal(dataset['vivariWorkspaceOpen'], 'true');
+    assert.equal(dataset['vivariSinglePanelMode'], 'true');
+    assert.equal(dataset['vivariMobilePanel'], 'editor');
+
+    tabs[2]?.click(); // preview
+    assert.equal(dataset['vivariMobilePanel'], 'preview');
+    assert.equal(mountedPanels.has('preview'), true);
+    assert.deepEqual(toggleClickLog, ['Toggle Preview']);
+
+    // 2. If keyboard shortcut / external action collapses active mobile panel, shell falls back cleanly to editor (no blank screen)
+    mountedPanels.delete('preview');
+    observerRef.cb?.();
+    assert.equal(dataset['vivariMobilePanel'], 'editor');
+
+    // 3. If an external script clicks a topbar toggle to open Files on mobile, bottom tab stays synchronized
+    toggleButtons['Toggle Sidebar']?.click();
+    assert.equal(mountedPanels.has('explorer'), true);
+    assert.equal(dataset['vivariMobilePanel'], 'files');
+    assert.equal(tabs[0]?.getAttribute('aria-selected'), 'true');
+
+    // 4. Resizing to desktop (>= 769px) exits single-panel mode and leaves native desktop toggles alone
+    mockWindow.innerWidth = 769;
+    for (const fn of windowListeners.get('resize') ?? []) fn();
+    assert.equal(dataset['vivariSinglePanelMode'], 'false');
+
+    // Collapse explorer on desktop (native desktop behavior; must not force mobile tab changes)
+    toggleButtons['Toggle Sidebar']?.click();
+    assert.equal(mountedPanels.has('explorer'), false);
+    assert.equal(dataset['vivariMobilePanel'], 'files');
+
+    // 5. Resizing back to mobile (<= 768px) automatically re-mounts the active mobile tab's panel
+    mockWindow.innerWidth = 768;
+    for (const fn of windowListeners.get('resize') ?? []) fn();
+    assert.equal(dataset['vivariSinglePanelMode'], 'true');
+    assert.equal(mountedPanels.has('explorer'), true, 'returning to mobile must ensure active mobile tab panel is mounted');
+  });
+
+  it('mounts bilingual Preview & Debug empty-state Run CTAs without auto-run, delegates to Run button or Command Palette, and preserves React reconciliation safety', async () => {
+    const env = studioAssetsEnv();
+    const res = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=zh-CN`), env);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes('#root #preview,#root #preview-body{position:relative}'));
+    assert.ok(html.includes('.vivari-empty-run-banner{'));
+    assert.ok(html.includes('.vivari-empty-run-banner--preview{position:absolute;bottom:16px;'));
+    assert.ok(html.includes('.vivari-empty-run-banner--debug{'));
+    assert.ok(html.includes('.vivari-empty-run-btn{'));
+
+    const scriptRes = handleVivariSiteRequest(new Request(`${ORIGIN}/studio-mobile-shell.js`), {});
+    const scriptSource = await scriptRes.text();
+
+    class FakeEl {
+      readonly tagName: string;
+      readonly attrs = new Map<string, string>();
+      readonly children: FakeEl[] = [];
+      readonly listeners = new Map<string, Array<(ev: unknown) => void>>();
+      parentNode: FakeEl | null = null;
+      textContent = '';
+      disabled = false;
+
+      constructor(tagName: string, attrs?: Record<string, string>, text = '') {
+        this.tagName = tagName.toUpperCase();
+        this.textContent = text;
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            this.attrs.set(k, v);
+          }
+        }
+      }
+
+      get parentElement(): FakeEl | null {
+        return this.parentNode;
+      }
+
+      get id(): string {
+        return this.attrs.get('id') ?? '';
+      }
+
+      get className(): string {
+        return this.attrs.get('class') ?? '';
+      }
+
+      get src(): string {
+        return this.attrs.get('src') ?? '';
+      }
+
+      set src(val: string) {
+        this.attrs.set('src', val);
+      }
+
+      getAttribute(name: string): string | null {
+        return this.attrs.get(name) ?? null;
+      }
+
+      setAttribute(name: string, val: string): void {
+        this.attrs.set(name, val);
+      }
+
+      removeAttribute(name: string): void {
+        this.attrs.delete(name);
+      }
+
+      appendChild(child: FakeEl): FakeEl {
+        if (child.parentNode) {
+          const idx = child.parentNode.children.indexOf(child);
+          if (idx >= 0) child.parentNode.children.splice(idx, 1);
+        }
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      }
+
+      removeChild(child: FakeEl): FakeEl {
+        const idx = this.children.indexOf(child);
+        if (idx < 0) {
+          throw new Error('NotFoundError: child is not mounted under this parent');
+        }
+        this.children.splice(idx, 1);
+        child.parentNode = null;
+        return child;
+      }
+
+      addEventListener(type: string, fn: (ev: unknown) => void): void {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+
+      click(): void {
+        if (this.disabled) return;
+        for (const fn of this.listeners.get('click') ?? []) {
+          fn({ currentTarget: this, target: this, stopPropagation() {} });
+        }
+      }
+
+      matches(selector: string): boolean {
+        return selector
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .some((part) => this.matchesSingle(part));
+      }
+
+      private matchesSingle(sel: string): boolean {
+        if (sel === '#root > div > div.h-10.border-b') {
+          const cls = this.className.split(/\s+/);
+          return this.tagName === 'DIV' && cls.includes('h-10') && cls.includes('border-b');
+        }
+        if (sel === '#root > div > div.h-10.border-b > div.truncate' || sel === '#root > div > div.h-10.border-b > div.flex-1') {
+          const cls = this.className.split(/\s+/);
+          return this.tagName === 'DIV' && (cls.includes('truncate') || cls.includes('flex-1')) && this.parentNode?.matchesSingle('#root > div > div.h-10.border-b') === true;
+        }
+        if (sel === '#root > div > div.h-6') {
+          return this.tagName === 'DIV' && this.className.split(/\s+/).includes('h-6');
+        }
+        if (sel === '#root > div > div.absolute.inset-0.z-40') {
+          const cls = this.className.split(/\s+/);
+          return this.tagName === 'DIV' && cls.includes('z-40');
+        }
+        if (sel === 'button') return this.tagName === 'BUTTON';
+        if (sel === 'iframe') return this.tagName === 'IFRAME';
+        if (sel === '.animate-spin') return this.className.split(/\s+/).includes('animate-spin');
+        if (sel === '[data-vivari-panel-tab]') return this.getAttribute('data-vivari-panel-tab') !== null;
+        if (sel === '[data-slot="command-item"]') return this.getAttribute('data-slot') === 'command-item';
+        if (sel === '[cmdk-item]') return this.getAttribute('cmdk-item') !== null;
+        if (sel === 'button[role="switch"][aria-label="Debug mode"]') {
+          return (
+            this.tagName === 'BUTTON' &&
+            this.getAttribute('role') === 'switch' &&
+            this.getAttribute('aria-label') === 'Debug mode'
+          );
+        }
+        if (sel === 'button[aria-label="Open in new tab"]') {
+          return this.tagName === 'BUTTON' && this.getAttribute('aria-label') === 'Open in new tab';
+        }
+        const attrMatch = /^\[([a-z0-9-]+)="([^"]+)"\]$/i.exec(sel);
+        if (attrMatch) {
+          return this.getAttribute(attrMatch[1] ?? '') === (attrMatch[2] ?? '');
+        }
+        const btnAriaMatch = /^button\[aria-label="([^"]+)"\]$/i.exec(sel);
+        if (btnAriaMatch) {
+          return this.tagName === 'BUTTON' && this.getAttribute('aria-label') === (btnAriaMatch[1] ?? '');
+        }
+        return false;
+      }
+
+      querySelectorAll(selector: string): FakeEl[] {
+        const out: FakeEl[] = [];
+        const walk = (node: FakeEl) => {
+          for (const child of node.children) {
+            if (child.matches(selector)) out.push(child);
+            walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      }
+
+      querySelector(selector: string): FakeEl | null {
+        return this.querySelectorAll(selector)[0] ?? null;
+      }
+
+      findById(id: string): FakeEl | null {
+        if (this.id === id) return this;
+        for (const child of this.children) {
+          const found = child.findById(id);
+          if (found) return found;
+        }
+        return null;
+      }
+    }
+
+    // Build realistic Vivari Studio DOM tree
+    const body = new FakeEl('body');
+    const root = new FakeEl('div', { id: 'root' });
+    const appShell = new FakeEl('div', { class: 'flex h-full flex-col' });
+    const titleBar = new FakeEl('div', { class: 'flex h-10 border-b' });
+    const titleEl = new FakeEl('div', { class: 'flex-1 truncate' }, 'demo-react-app');
+    const topbarRunBtn = new FakeEl('button', { 'aria-label': 'Run', type: 'button' }, 'Run');
+    let nativeRunClicks = 0;
+    topbarRunBtn.addEventListener('click', () => {
+      nativeRunClicks += 1;
+    });
+    titleBar.appendChild(titleEl);
+    titleBar.appendChild(topbarRunBtn);
+
+    const center = new FakeEl('div', { id: 'center' });
+    const editor = new FakeEl('div', { id: 'editor' });
+    center.appendChild(editor);
+
+    const preview = new FakeEl('div', { id: 'preview' });
+    const previewBody = new FakeEl('div', { id: 'preview-body', class: 'relative overflow-hidden' });
+    const noPreviewOverlay = new FakeEl('div', { class: 'absolute inset-0 flex flex-col' });
+    noPreviewOverlay.appendChild(new FakeEl('span', {}, 'No preview open.'));
+    noPreviewOverlay.appendChild(new FakeEl('button', { type: 'button' }, 'New browser tab'));
+    previewBody.appendChild(noPreviewOverlay);
+    preview.appendChild(previewBody);
+
+    const explorer = new FakeEl('div', { id: 'explorer' });
+    const debugRoot = new FakeEl('div', { class: 'flex h-full flex-col overflow-hidden' });
+    const debugHeader = new FakeEl('div', {}, 'Run and Debug');
+    const debugToggleRow = new FakeEl('div', {});
+    const debugSwitch = new FakeEl('button', {
+      role: 'switch',
+      'aria-label': 'Debug mode',
+      'aria-checked': 'false',
+    });
+    let debugSwitchClicks = 0;
+    debugSwitch.addEventListener('click', () => {
+      debugSwitchClicks += 1;
+      const next = debugSwitch.getAttribute('aria-checked') === 'true' ? 'false' : 'true';
+      debugSwitch.setAttribute('aria-checked', next);
+    });
+    debugToggleRow.appendChild(debugSwitch);
+    const debugOffHint = new FakeEl('div', {}, 'Turn on debug mode, then Run a project.');
+    debugRoot.appendChild(debugHeader);
+    debugRoot.appendChild(debugToggleRow);
+    debugRoot.appendChild(debugOffHint);
+    explorer.appendChild(debugRoot);
+
+    const statusBar = new FakeEl('div', { class: 'flex h-6' });
+    appShell.appendChild(titleBar);
+    appShell.appendChild(explorer);
+    appShell.appendChild(center);
+    appShell.appendChild(preview);
+    appShell.appendChild(statusBar);
+    root.appendChild(appShell);
+    body.appendChild(root);
+
+    const nav = new FakeEl('nav', { id: 'vivari-mobile-panel-switcher' });
+    for (const p of ['files', 'editor', 'preview', 'console']) {
+      nav.appendChild(new FakeEl('button', { 'data-vivari-panel-tab': p, role: 'tab' }, p));
+    }
+    body.appendChild(nav);
+
+    const dataset: Record<string, string> = {};
+    const docEl = { lang: 'zh-CN', dataset };
+    const rootObserverRef: { cb: (() => void) | null } = { cb: null };
+    let commandPaletteShortcutCount = 0;
+    let commandPaletteRunClicks = 0;
+    let palettePortal: FakeEl | null = null;
+
+    class MockMutationObserver {
+      private readonly cb: () => void;
+      constructor(cb: () => void) {
+        this.cb = cb;
+      }
+      observe(target: FakeEl): void {
+        if (target === root) rootObserverRef.cb = this.cb;
+      }
+      disconnect(): void {}
+    }
+    class MockEvent {
+      readonly type: string;
+      key: string | undefined;
+      code: string | undefined;
+      ctrlKey: boolean | undefined;
+      shiftKey: boolean | undefined;
+      constructor(type: string) {
+        this.type = type;
+      }
+    }
+    class MockKeyboardEvent extends MockEvent {
+      constructor(type: string, init?: { key?: string; code?: string; ctrlKey?: boolean; shiftKey?: boolean }) {
+        super(type);
+        this.key = init?.key;
+        this.code = init?.code;
+        this.ctrlKey = init?.ctrlKey;
+        this.shiftKey = init?.shiftKey;
+      }
+    }
+
+    const mockWindow = {
+      innerWidth: 390,
+      KeyboardEvent: MockKeyboardEvent,
+      addEventListener() {},
+      dispatchEvent(ev: MockEvent) {
+        if (ev.type === 'keydown' && ev.ctrlKey && ev.shiftKey && String(ev.key || '').toLowerCase() === 'p') {
+          commandPaletteShortcutCount += 1;
+          if (!palettePortal) {
+            palettePortal = new FakeEl('div', { 'data-base-ui-portal': '' });
+            const runCmdItem = new FakeEl(
+              'div',
+              { 'data-slot': 'command-item', 'cmdk-item': '', 'data-value': 'run project' },
+              'Run Project',
+            );
+            runCmdItem.addEventListener('click', () => {
+              commandPaletteRunClicks += 1;
+              if (palettePortal?.parentNode) {
+                palettePortal.parentNode.removeChild(palettePortal);
+              }
+              palettePortal = null;
+            });
+            palettePortal.appendChild(runCmdItem);
+            body.appendChild(palettePortal);
+          }
+        }
+        return true;
+      },
+      requestAnimationFrame(fn: () => void) {
+        fn();
+        return 1;
+      },
+      setTimeout(fn: () => void) {
+        fn();
+        return 1;
+      },
+    };
+    const mockDocument = {
+      readyState: 'complete',
+      documentElement: docEl,
+      body,
+      createElement: (tag: string) => new FakeEl(tag),
+      getElementById: (id: string) => body.findById(id),
+      querySelector: (sel: string) => body.querySelector(sel),
+      querySelectorAll: (sel: string) => body.querySelectorAll(sel),
+      addEventListener() {},
+    };
+
+    const runner = new Function('window', 'document', 'MutationObserver', 'Event', scriptSource);
+    runner(mockWindow, mockDocument, MockMutationObserver, MockEvent);
+
+    // 1. ZERO auto-run on initial mount!
+    assert.equal(nativeRunClicks, 0, 'must NEVER auto-run project on load');
+    assert.equal(commandPaletteShortcutCount, 0, 'must NEVER auto-trigger Command Palette on load');
+    assert.equal(debugSwitchClicks, 0, 'must NEVER auto-toggle debug mode on load');
+
+    // 2. Preview empty-state CTA mounted in zh-CN & idempotent across mutations
+    const previewBanner = previewBody.querySelector('[data-vivari-empty-run-banner="preview"]');
+    assert.ok(previewBanner, 'expected preview empty-state Run banner when workspace is open and idle');
+    assert.equal(previewBanner.getAttribute('role'), 'region');
+    const previewRunBtn = previewBanner.querySelector('button');
+    assert.ok(previewRunBtn);
+    assert.equal(previewRunBtn.textContent, '运行项目');
+    assert.ok((previewBanner.children[0]?.textContent ?? '').includes('项目尚未运行'));
+
+    rootObserverRef.cb?.();
+    assert.equal(
+      previewBody.querySelectorAll('[data-vivari-empty-run-banner="preview"]').length,
+      1,
+      'preview banner must stay idempotent without duplicating',
+    );
+
+    // 3. Explicit click delegates directly to native topbar Run button
+    previewRunBtn.click();
+    assert.equal(nativeRunClicks, 1, 'clicking preview Run CTA must delegate to native topbar Run button');
+
+    // 4. Disabled topbar Run button hides empty-state CTA cleanly
+    topbarRunBtn.disabled = true;
+    rootObserverRef.cb?.();
+    assert.equal(previewBody.querySelector('[data-vivari-empty-run-banner="preview"]'), null);
+    topbarRunBtn.disabled = false;
+    rootObserverRef.cb?.();
+    assert.ok(previewBody.querySelector('[data-vivari-empty-run-banner="preview"]'));
+
+    // 5. React reconciliation safety: RunProgress starts -> banner removes -> live iframe mounts -> returns to idle
+    assert.doesNotThrow(() => {
+      previewBody.removeChild(noPreviewOverlay);
+    }, 'React removing No preview open overlay must never throw NotFoundError');
+    const runProgress = new FakeEl('div', { class: 'absolute inset-0' }, 'Installing dependencies…');
+    runProgress.appendChild(new FakeEl('span', { class: 'animate-spin' }));
+    previewBody.appendChild(runProgress);
+    rootObserverRef.cb?.();
+    assert.equal(
+      previewBody.querySelector('[data-vivari-empty-run-banner="preview"]'),
+      null,
+      'preview Run CTA must disappear while dev server is starting',
+    );
+
+    assert.doesNotThrow(() => {
+      previewBody.removeChild(runProgress);
+    });
+    const liveFrame = new FakeEl('iframe', { src: '/preview/5173/' });
+    previewBody.appendChild(liveFrame);
+    rootObserverRef.cb?.();
+    assert.equal(
+      previewBody.querySelector('[data-vivari-empty-run-banner="preview"]'),
+      null,
+      'preview Run CTA must stay absent while a live preview iframe is active',
+    );
+
+    // Closing preview tab or opening an empty about:blank browser tab keeps idle Run CTA available (and switches locale to en cleanly)
+    docEl.lang = 'en';
+    assert.doesNotThrow(() => {
+      previewBody.removeChild(liveFrame);
+    });
+    const blankFrame = new FakeEl('iframe', { src: 'about:blank' });
+    const emptyTabOverlay = new FakeEl(
+      'div',
+      { class: 'absolute inset-0' },
+      'Empty tab — type a local address like localhost:3000 and press Enter.',
+    );
+    previewBody.appendChild(blankFrame);
+    previewBody.appendChild(emptyTabOverlay);
+    rootObserverRef.cb?.();
+    const enPreviewBanner = previewBody.querySelector('[data-vivari-empty-run-banner="preview"]');
+    assert.ok(enPreviewBanner, 'preview Run CTA must appear on an Empty tab without a running server');
+    assert.equal(enPreviewBanner.querySelector('button')?.textContent, 'Run project');
+    previewBody.removeChild(blankFrame);
+    previewBody.removeChild(emptyTabOverlay);
+    previewBody.appendChild(noPreviewOverlay);
+    rootObserverRef.cb?.();
+
+    // 6. Upstream Vivari Studio path (no native topbar Run button): delegates via Command Palette "Run Project"
+    titleBar.removeChild(topbarRunBtn);
+    rootObserverRef.cb?.();
+    const palettePreviewBtn = previewBody.querySelector('[data-vivari-empty-run-banner="preview"]')?.querySelector('button');
+    assert.ok(palettePreviewBtn, 'preview Run CTA must still mount when upstream TitleBar omits Run button');
+    assert.equal(commandPaletteRunClicks, 0);
+    palettePreviewBtn.click();
+    assert.equal(commandPaletteShortcutCount, 1, 'explicit click must open Command Palette via Ctrl+Shift+P');
+    assert.equal(commandPaletteRunClicks, 1, 'explicit click must invoke Vivari Command Palette "Run Project"');
+
+    // 7. Debug pane empty-state CTA: OFF -> Enable debug & Run -> ON (no target) -> running (auto-removes)
+    const debugBanner = debugRoot.querySelector('[data-vivari-empty-run-banner="debug"]');
+    assert.ok(debugBanner, 'expected debug empty-state Run banner when Debug mode is off');
+    const debugBtn = debugBanner.querySelector('button');
+    assert.ok(debugBtn);
+    assert.equal(debugBtn.textContent, 'Enable debug & Run');
+
+    debugBtn.click();
+    assert.equal(debugSwitchClicks, 1, 'clicking Enable debug & Run must turn Debug mode switch on');
+    assert.equal(debugSwitch.getAttribute('aria-checked'), 'true');
+    assert.equal(commandPaletteRunClicks, 2, 'clicking Enable debug & Run must also trigger Run Project');
+
+    // Simulate React reconciling DebugPanel from off-hint to enabled toolbar ("no target")
+    assert.doesNotThrow(() => {
+      debugRoot.removeChild(debugOffHint);
+    }, 'React removing DebugPanel off-hint must never throw NotFoundError');
+    const debugToolbar = new FakeEl('div', {}, 'no target');
+    debugRoot.appendChild(debugToolbar);
+    rootObserverRef.cb?.();
+    const noTargetBanner = debugRoot.querySelector('[data-vivari-empty-run-banner="debug"]');
+    assert.ok(noTargetBanner, 'debug Run CTA must stay visible while status is no target');
+    assert.equal(noTargetBanner.querySelector('button')?.textContent, 'Run project');
+
+    // Once target attaches ("running"), debug CTA cleanly removes itself
+    debugToolbar.textContent = 'running';
+    rootObserverRef.cb?.();
+    assert.equal(
+      debugRoot.querySelector('[data-vivari-empty-run-banner="debug"]'),
+      null,
+      'debug Run CTA must disappear once a debug target is running',
+    );
+
+    // 8. Returning to Home overlay removes preview CTA cleanly; no-project title suppresses CTA
+    const homeOverlay = new FakeEl('div', { class: 'absolute inset-0 z-40' });
+    appShell.appendChild(homeOverlay);
+    rootObserverRef.cb?.();
+    assert.equal(dataset['vivariWorkspaceOpen'], 'false');
+    assert.equal(previewBody.querySelector('[data-vivari-empty-run-banner="preview"]'), null);
+
+    appShell.removeChild(homeOverlay);
+    titleEl.textContent = 'a real dev server, in your browser';
+    rootObserverRef.cb?.();
+    assert.equal(
+      previewBody.querySelector('[data-vivari-empty-run-banner="preview"]'),
+      null,
+      'preview Run CTA must not mount when no project folder is open',
+    );
+  });
 });

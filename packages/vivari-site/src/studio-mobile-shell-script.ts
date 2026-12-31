@@ -11,6 +11,24 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
     console: { panelId: 'terminal', buttonLabel: 'Toggle Panel' },
     preview: { panelId: 'preview', buttonLabel: 'Toggle Preview' },
   };
+  const EMPTY_RUN_BANNER_ATTR = 'data-vivari-empty-run-banner';
+  const SHELL_RUN_BTN_ATTR = 'data-vivari-shell-run-btn';
+  const PANE_TOGGLE_BOUND_ATTR = 'data-vivari-pane-toggle-bound';
+  let isInternalToggleClick = false;
+
+  const isMobileViewport = () => {
+    if (typeof window.innerWidth === 'number' && window.innerWidth > 0) {
+      return window.innerWidth <= 768;
+    }
+    try {
+      if (typeof window.matchMedia === 'function') {
+        return Boolean(window.matchMedia('(max-width: 768px)').matches);
+      }
+    } catch {
+      // ignore matchMedia failures in minimal environments
+    }
+    return false;
+  };
 
   const isValidPanel = (value) => typeof value === 'string' && VALID_PANELS.includes(value);
 
@@ -46,7 +64,12 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
     if (document.getElementById(spec.panelId) !== null) return;
     const toggleButton = document.querySelector('button[aria-label="' + spec.buttonLabel + '"]');
     if (toggleButton && toggleButton.getAttribute('aria-pressed') === 'false') {
-      toggleButton.click();
+      isInternalToggleClick = true;
+      try {
+        toggleButton.click();
+      } finally {
+        isInternalToggleClick = false;
+      }
     }
   };
 
@@ -497,15 +520,490 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       }
     };
 
+    const readHostTextExcludingShellBanners = (node) => {
+      if (!node) return '';
+      const rawChildren = node.childNodes || node.children || [];
+      const children = Array.from(rawChildren);
+      if (children.length === 0) {
+        return String(node.textContent || '');
+      }
+      let out = '';
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (!child) continue;
+        if (typeof child.getAttribute === 'function' && child.getAttribute(EMPTY_RUN_BANNER_ATTR)) {
+          continue;
+        }
+        if (child.nodeType === 3) {
+          out += String(child.textContent || '');
+        } else {
+          out += ' ' + readHostTextExcludingShellBanners(child);
+        }
+      }
+      return out.trim();
+    };
+
+    const isDisabledButton = (btn) => {
+      if (!btn) return true;
+      if (btn.disabled === true) return true;
+      if (typeof btn.getAttribute === 'function') {
+        if (btn.getAttribute('disabled') !== null) return true;
+        if (btn.getAttribute('aria-disabled') === 'true') return true;
+      }
+      return false;
+    };
+
+    const findNativeRunButton = () => {
+      if (typeof document.querySelectorAll !== 'function') return null;
+      const topbar =
+        (typeof document.querySelector === 'function' && document.querySelector('#root > div > div.h-10.border-b')) ||
+        null;
+      const scope = topbar || document;
+      const candidates =
+        typeof scope.querySelectorAll === 'function' ? Array.from(scope.querySelectorAll('button')) : [];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const btn = candidates[i];
+        if (!btn || typeof btn.getAttribute !== 'function') continue;
+        if (btn.getAttribute(SHELL_RUN_BTN_ATTR) === 'true') continue;
+        const aria = String(btn.getAttribute('aria-label') || '').trim().toLowerCase();
+        const title = String(btn.getAttribute('title') || '').trim().toLowerCase();
+        const text = String(btn.textContent || '').trim().toLowerCase();
+        if (
+          aria === 'run' ||
+          aria === 'run project' ||
+          title === 'run' ||
+          title === 'run project' ||
+          text === 'run' ||
+          text === 'run project'
+        ) {
+          return btn;
+        }
+      }
+      return null;
+    };
+
+    const hasActiveProject = () => {
+      if (typeof document.querySelector === 'function') {
+        const titleEl =
+          document.querySelector('#root > div > div.h-10.border-b > div.truncate') ||
+          document.querySelector('#root > div > div.h-10.border-b > div.flex-1');
+        if (titleEl) {
+          const txt = String(titleEl.textContent || '').trim().toLowerCase();
+          if (!txt || txt === 'a real dev server, in your browser') return false;
+        }
+      }
+      const explorer = document.getElementById('explorer');
+      if (explorer) {
+        const expText = readHostTextExcludingShellBanners(explorer);
+        if (/no folder open\\./i.test(expText)) return false;
+      }
+      return true;
+    };
+
+    const resolveRunCapability = (workspaceOpen) => {
+      if (!workspaceOpen) return { available: false, button: null };
+      const nativeBtn = findNativeRunButton();
+      if (nativeBtn) {
+        return { available: !isDisabledButton(nativeBtn), button: nativeBtn };
+      }
+      return { available: hasActiveProject(), button: null };
+    };
+
+    const isRunInProgress = (previewHost) => {
+      if (previewHost) {
+        if (typeof previewHost.querySelector === 'function' && previewHost.querySelector('.animate-spin')) {
+          return true;
+        }
+        const txt = readHostTextExcludingShellBanners(previewHost);
+        if (/dev server binds a port|installing dependencies|restoring dependencies|starting dev server/i.test(txt)) {
+          return true;
+        }
+      }
+      if (typeof document.querySelector === 'function') {
+        const statusBar = document.querySelector('#root > div > div.h-6');
+        if (statusBar) {
+          const sbTxt = String(statusBar.textContent || '');
+          if (/installing dependencies|restoring dependencies|starting dev server/i.test(sbTxt)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const findRunProjectCommandItem = () => {
+      if (typeof document.querySelectorAll !== 'function') return null;
+      const items = Array.from(document.querySelectorAll('[data-slot="command-item"], [cmdk-item]'));
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (!item) continue;
+        const val = String((typeof item.getAttribute === 'function' && item.getAttribute('data-value')) || '')
+          .trim()
+          .toLowerCase();
+        const text = String(item.textContent || '').trim().toLowerCase();
+        if (val === 'run project' || text === 'run project') {
+          return item;
+        }
+      }
+      return null;
+    };
+
+    const triggerRunProject = () => {
+      const cap = resolveRunCapability(isWorkspaceOpen());
+      if (!cap.available) return false;
+      if (cap.button && typeof cap.button.click === 'function') {
+        cap.button.click();
+        return true;
+      }
+      const existingItem = findRunProjectCommandItem();
+      if (existingItem && typeof existingItem.click === 'function') {
+        existingItem.click();
+        return true;
+      }
+      let dispatched = false;
+      const KeyboardEventCtor =
+        typeof window.KeyboardEvent === 'function'
+          ? window.KeyboardEvent
+          : typeof KeyboardEvent === 'function'
+            ? KeyboardEvent
+            : null;
+      try {
+        if (KeyboardEventCtor && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(
+            new KeyboardEventCtor('keydown', {
+              key: 'p',
+              code: 'KeyP',
+              ctrlKey: true,
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+          dispatched = true;
+        }
+      } catch {
+        // fallback below if KeyboardEvent construction fails
+      }
+      if (!dispatched && typeof Event === 'function' && typeof window.dispatchEvent === 'function') {
+        try {
+          const ev = new Event('keydown');
+          ev.key = 'p';
+          ev.code = 'KeyP';
+          ev.ctrlKey = true;
+          ev.shiftKey = true;
+          window.dispatchEvent(ev);
+          dispatched = true;
+        } catch {
+          // ignore synthetic event failures
+        }
+      }
+      if (!dispatched) return false;
+      let attempts = 0;
+      const maxAttempts = 12;
+      const tryClickItem = () => {
+        const item = findRunProjectCommandItem();
+        if (item && typeof item.click === 'function') {
+          item.click();
+          return;
+        }
+        attempts += 1;
+        if (attempts >= maxAttempts) return;
+        if (typeof window.setTimeout === 'function') {
+          window.setTimeout(tryClickItem, 30);
+        }
+      };
+      scheduleFrame(tryClickItem);
+      return true;
+    };
+
+    const removeEmptyRunBanner = (kind) => {
+      if (typeof document.querySelectorAll !== 'function') return;
+      const banners = Array.from(document.querySelectorAll('[' + EMPTY_RUN_BANNER_ATTR + '="' + kind + '"]'));
+      for (let i = 0; i < banners.length; i += 1) {
+        const el = banners[i];
+        if (el && el.parentNode && typeof el.parentNode.removeChild === 'function') {
+          el.parentNode.removeChild(el);
+        }
+      }
+    };
+
+    const upsertEmptyRunBanner = (host, kind, mode, messageText, buttonLabel, regionLabel, onActivate) => {
+      if (!host || typeof document.createElement !== 'function' || typeof host.appendChild !== 'function') return;
+      let existing = null;
+      if (typeof document.querySelectorAll === 'function') {
+        const all = Array.from(document.querySelectorAll('[' + EMPTY_RUN_BANNER_ATTR + '="' + kind + '"]'));
+        for (let i = 0; i < all.length; i += 1) {
+          const el = all[i];
+          if (el && el.parentNode === host && !existing) {
+            existing = el;
+          } else if (el && el.parentNode && typeof el.parentNode.removeChild === 'function') {
+            el.parentNode.removeChild(el);
+          }
+        }
+      }
+      let banner = existing;
+      let msgEl = null;
+      let btnEl = null;
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.setAttribute(EMPTY_RUN_BANNER_ATTR, kind);
+        banner.setAttribute('data-testid', 'vivari-' + kind + '-empty-run-banner');
+        banner.setAttribute('class', 'vivari-empty-run-banner vivari-empty-run-banner--' + kind);
+        banner.setAttribute('role', 'region');
+
+        msgEl = document.createElement('span');
+        msgEl.setAttribute('class', 'vivari-empty-run-msg');
+        banner.appendChild(msgEl);
+
+        btnEl = document.createElement('button');
+        btnEl.setAttribute('type', 'button');
+        btnEl.setAttribute('class', 'vivari-empty-run-btn');
+        btnEl.setAttribute(SHELL_RUN_BTN_ATTR, 'true');
+        btnEl.setAttribute('data-testid', 'vivari-' + kind + '-empty-run-btn');
+        if (typeof btnEl.addEventListener === 'function') {
+          btnEl.addEventListener('click', (event) => {
+            event?.stopPropagation?.();
+            const currentMode = banner.getAttribute('data-vivari-run-mode') || mode;
+            onActivate(currentMode);
+          });
+        }
+        banner.appendChild(btnEl);
+        host.appendChild(banner);
+      } else {
+        const children = Array.from(banner.children || []);
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i];
+          if (!child || typeof child.getAttribute !== 'function') continue;
+          if (child.getAttribute(SHELL_RUN_BTN_ATTR) === 'true') {
+            btnEl = child;
+          } else {
+            msgEl = child;
+          }
+        }
+      }
+      if (banner.getAttribute('aria-label') !== regionLabel) {
+        banner.setAttribute('aria-label', regionLabel);
+      }
+      if (banner.getAttribute('data-vivari-run-mode') !== mode) {
+        banner.setAttribute('data-vivari-run-mode', mode);
+      }
+      if (msgEl && msgEl.textContent !== messageText) {
+        msgEl.textContent = messageText;
+      }
+      if (btnEl && btnEl.textContent !== buttonLabel) {
+        btnEl.textContent = buttonLabel;
+      }
+    };
+
+    const isPreviewIdleEmpty = (previewHost, previewPanel) => {
+      if (!previewHost) return false;
+      if (isRunInProgress(previewHost)) return false;
+      const hostText = readHostTextExcludingShellBanners(previewHost);
+      if (/no preview open\\.?/i.test(hostText) || /\\bempty tab\\b/i.test(hostText)) {
+        return true;
+      }
+      const hasNewTabBtn =
+        typeof previewHost.querySelectorAll === 'function' &&
+        Array.from(previewHost.querySelectorAll('button')).some(
+          (btn) =>
+            btn &&
+            typeof btn.getAttribute === 'function' &&
+            btn.getAttribute(SHELL_RUN_BTN_ATTR) !== 'true' &&
+            /new browser tab/i.test(String(btn.textContent || '')),
+        );
+      if (hasNewTabBtn) return true;
+      const iframes =
+        typeof previewHost.querySelectorAll === 'function' ? Array.from(previewHost.querySelectorAll('iframe')) : [];
+      if (iframes.length === 0) return true;
+      const hasLiveFrame = iframes.some((frame) => {
+        const src = String((typeof frame.getAttribute === 'function' && frame.getAttribute('src')) || frame.src || '').trim();
+        return src.length > 0 && src !== 'about:blank';
+      });
+      if (hasLiveFrame) return false;
+      const openExternalBtn =
+        previewPanel && typeof previewPanel.querySelector === 'function'
+          ? previewPanel.querySelector('button[aria-label="Open in new tab"]')
+          : null;
+      if (openExternalBtn && !isDisabledButton(openExternalBtn)) {
+        return false;
+      }
+      return true;
+    };
+
+    const syncPreviewEmptyRunCta = (open) => {
+      const previewPanel = document.getElementById('preview');
+      if (!open || !previewPanel) {
+        removeEmptyRunBanner('preview');
+        return;
+      }
+      const previewHost = document.getElementById('preview-body') || previewPanel;
+      const cap = resolveRunCapability(open);
+      if (!cap.available || !isPreviewIdleEmpty(previewHost, previewPanel)) {
+        removeEmptyRunBanner('preview');
+        return;
+      }
+      const zh = isZhLang();
+      upsertEmptyRunBanner(
+        previewHost,
+        'preview',
+        'run',
+        zh ? '项目尚未运行，启动后可在此预览' : 'Project is not running yet. Start it to preview here.',
+        zh ? '运行项目' : 'Run project',
+        zh ? '预览空态运行入口' : 'Run project from empty preview',
+        () => {
+          triggerRunProject();
+        },
+      );
+    };
+
+    const syncDebugEmptyRunCta = (open) => {
+      const explorer = document.getElementById('explorer');
+      if (!open || !explorer || typeof explorer.querySelector !== 'function') {
+        removeEmptyRunBanner('debug');
+        return;
+      }
+      const debugSwitch = explorer.querySelector('button[role="switch"][aria-label="Debug mode"]');
+      if (!debugSwitch) {
+        removeEmptyRunBanner('debug');
+        return;
+      }
+      const previewHost = document.getElementById('preview-body') || document.getElementById('preview');
+      const cap = resolveRunCapability(open);
+      if (!cap.available || isRunInProgress(previewHost)) {
+        removeEmptyRunBanner('debug');
+        return;
+      }
+      const debugRoot =
+        (debugSwitch.parentElement && debugSwitch.parentElement.parentElement) ||
+        (debugSwitch.parentNode && debugSwitch.parentNode.parentNode) ||
+        explorer;
+      const debugEnabled = debugSwitch.getAttribute('aria-checked') === 'true';
+      const debugText = readHostTextExcludingShellBanners(debugRoot);
+      const isNoTarget = /\\bno target\\b/i.test(debugText);
+      if (debugEnabled && !isNoTarget) {
+        removeEmptyRunBanner('debug');
+        return;
+      }
+      const zh = isZhLang();
+      const mode = debugEnabled ? 'run' : 'enable-and-run';
+      const msg = debugEnabled
+        ? zh
+          ? '暂无调试目标，启动项目后可查看调用栈与变量'
+          : 'No active debug target. Run the project to attach.'
+        : zh
+          ? '项目尚未运行，开启调试并启动后可命中断点'
+          : 'Turn on debug mode and run the project to hit breakpoints.';
+      const btnText = debugEnabled
+        ? zh
+          ? '运行项目'
+          : 'Run project'
+        : zh
+          ? '开启调试并运行'
+          : 'Enable debug & Run';
+      const regionLabel = zh ? '调试空态运行入口' : 'Run project from debug view';
+      upsertEmptyRunBanner(debugRoot, 'debug', mode, msg, btnText, regionLabel, (currentMode) => {
+        if (currentMode === 'enable-and-run') {
+          const latestExplorer = document.getElementById('explorer');
+          const latestSwitch =
+            latestExplorer && typeof latestExplorer.querySelector === 'function'
+              ? latestExplorer.querySelector('button[role="switch"][aria-label="Debug mode"]')
+              : null;
+          if (
+            latestSwitch &&
+            latestSwitch.getAttribute('aria-checked') !== 'true' &&
+            typeof latestSwitch.click === 'function'
+          ) {
+            latestSwitch.click();
+          }
+        }
+        triggerRunProject();
+      });
+    };
+
+    const syncEmptyRunCtas = (open) => {
+      syncPreviewEmptyRunCta(open);
+      syncDebugEmptyRunCta(open);
+    };
+
+    let wasWorkspaceOpen = false;
+    let wasMobileViewport = isMobileViewport();
+    const lastMounted = {
+      explorer: false,
+      terminal: false,
+      preview: false,
+    };
+
+    const bindTopbarPaneToggleSync = () => {
+      if (typeof document.querySelector !== 'function') return;
+      const entries = Object.entries(TOGGLE_LABELS);
+      for (let i = 0; i < entries.length; i += 1) {
+        const panel = entries[i][0];
+        const spec = entries[i][1];
+        const btn = document.querySelector('button[aria-label="' + spec.buttonLabel + '"]');
+        if (
+          !btn ||
+          typeof btn.getAttribute !== 'function' ||
+          typeof btn.setAttribute !== 'function' ||
+          typeof btn.addEventListener !== 'function'
+        ) {
+          continue;
+        }
+        if (btn.getAttribute(PANE_TOGGLE_BOUND_ATTR) === 'true') continue;
+        btn.setAttribute(PANE_TOGGLE_BOUND_ATTR, 'true');
+        btn.addEventListener('click', () => {
+          if (isInternalToggleClick) return;
+          if (!isMobileViewport() || !isWorkspaceOpen()) return;
+          const wasMounted = lastMounted[spec.panelId];
+          scheduleFrame(() => {
+            if (!isMobileViewport() || !isWorkspaceOpen()) return;
+            const isMountedNow = document.getElementById(spec.panelId) !== null;
+            if (!wasMounted && isMountedNow) {
+              selectPanel(panel, false);
+            } else if (wasMounted && !isMountedNow && activePanel === panel) {
+              selectPanel('editor', false);
+            }
+          });
+        });
+      }
+    };
+
     const syncWorkspaceState = () => {
       const open = isWorkspaceOpen();
+      const mobile = isMobileViewport();
       document.documentElement.dataset.vivariWorkspaceOpen = open ? 'true' : 'false';
+      document.documentElement.dataset.vivariSinglePanelMode = open && mobile ? 'true' : 'false';
       if (open && !isValidPanel(document.documentElement.dataset.vivariMobilePanel)) {
         document.documentElement.dataset.vivariMobilePanel = activePanel;
       }
+      bindTopbarPaneToggleSync();
+      if (open && mobile && (!wasWorkspaceOpen || !wasMobileViewport)) {
+        ensureStudioPanelMounted(activePanel);
+      }
+      const nowMounted = {
+        explorer: document.getElementById('explorer') !== null,
+        terminal: document.getElementById('terminal') !== null,
+        preview: document.getElementById('preview') !== null,
+      };
+      if (open && mobile && wasWorkspaceOpen && wasMobileViewport && !isInternalToggleClick) {
+        if (
+          (activePanel === 'files' && lastMounted.explorer && !nowMounted.explorer) ||
+          (activePanel === 'console' && lastMounted.terminal && !nowMounted.terminal) ||
+          (activePanel === 'preview' && lastMounted.preview && !nowMounted.preview)
+        ) {
+          activePanel = 'editor';
+          document.documentElement.dataset.vivariMobilePanel = 'editor';
+          writeStoredPanel('editor');
+        }
+      }
+      lastMounted.explorer = nowMounted.explorer;
+      lastMounted.terminal = nowMounted.terminal;
+      lastMounted.preview = nowMounted.preview;
+      wasWorkspaceOpen = open;
+      wasMobileViewport = mobile;
       syncTabAttributes();
       syncProjectTitle(open);
       syncTemplateDialogs();
+      syncEmptyRunCtas(open);
     };
 
     const selectPanel = (panel, focusTab) => {
@@ -515,6 +1013,10 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       writeStoredPanel(panel);
       syncTabAttributes();
       ensureStudioPanelMounted(panel);
+      lastMounted.explorer = document.getElementById('explorer') !== null;
+      lastMounted.terminal = document.getElementById('terminal') !== null;
+      lastMounted.preview = document.getElementById('preview') !== null;
+      syncEmptyRunCtas(isWorkspaceOpen());
       if (focusTab) {
         for (let i = 0; i < tabs.length; i += 1) {
           if (tabs[i].getAttribute('data-vivari-panel-tab') === panel) {
@@ -591,7 +1093,13 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
     const root = document.getElementById('root');
     if (typeof MutationObserver === 'function' && root) {
       const observer = new MutationObserver(syncWorkspaceState);
-      observer.observe(root, { childList: true, subtree: true, characterData: true });
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['aria-pressed', 'aria-checked', 'disabled', 'aria-disabled', 'src'],
+      });
     }
     if (typeof MutationObserver === 'function' && document.body) {
       const existingBodyChildren = Array.from(document.body.children || []);
