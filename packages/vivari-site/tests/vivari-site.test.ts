@@ -1293,8 +1293,30 @@ describe('/embed/bridge.js payload behavior', () => {
     assert.match(studioHtml, /href="\/privacy\?lang=en"/);
     assert.ok(studioHtml.includes(`<link rel="canonical" href="${ORIGIN}/studio/">`));
     assert.ok(studioHtml.includes(`<meta property="og:url" content="${ORIGIN}/studio/">`));
+    assert.equal(studioHtml.includes('hreflang="zh-CN"'), false, '/studio/ is single-canonical and must not emit conflicting hreflang="zh-CN"');
     assert.ok(studioHtml.includes('<meta name="twitter:title"'));
     assert.ok(studioHtml.includes('<meta name="twitter:description"'));
+
+    const studioZhRes = handleVivariSiteRequest(new Request(`${ORIGIN}/studio/?lang=zh-CN`), NO_ENV);
+    assert.equal(studioZhRes.headers.get('link'), `<${ORIGIN}/studio/>; rel="canonical"`);
+    const studioZhHtml = await studioZhRes.text();
+    assert.ok(studioZhHtml.includes(`<link rel="canonical" href="${ORIGIN}/studio/">`));
+    assert.equal(studioZhHtml.includes('hreflang="zh-CN"'), false, '/studio/?lang=zh-CN must not advertise conflicting hreflang pointing away from canonical');
+
+    const assetStudioZhRes = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=zh-CN`), {
+      ASSETS: {
+        async fetch() {
+          return new Response('<!doctype html><html lang="en"><head><title>Vivari Studio</title></head><body><div id="root"></div></body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          });
+        },
+      },
+    });
+    assert.equal(assetStudioZhRes.headers.get('link'), `<${ORIGIN}/studio/>; rel="canonical"`);
+    const assetStudioZhHtml = await assetStudioZhRes.text();
+    assert.ok(assetStudioZhHtml.includes(`<link rel="canonical" href="${ORIGIN}/studio/" />`));
+    assert.equal(assetStudioZhHtml.includes('hreflang="zh-CN"'), false, 'asset-backed /studio/?lang=zh-CN must not emit conflicting hreflang="zh-CN"');
 
     for (const path of ['/terms', '/privacy']) {
       const enRes = handleVivariSiteRequest(new Request(`${ORIGIN}${path}`), NO_ENV);

@@ -166,7 +166,10 @@ export function vivariShellCopy(locale: VivariShellLocale): Readonly<ShellCopy> 
   return SHELL_COPY[locale];
 }
 
-function buildCanonicalHeadMeta(canonicalUrl?: string): { readonly ogImageUrl: string; readonly canonicalTags: string } {
+function buildCanonicalHeadMeta(
+  canonicalUrl?: string,
+  options: { readonly bilingual?: boolean } = {},
+): { readonly ogImageUrl: string; readonly canonicalTags: string } {
   const trimmed = canonicalUrl?.trim() ?? '';
   if (trimmed === '') {
     return { ogImageUrl: '', canonicalTags: '' };
@@ -181,11 +184,15 @@ function buildCanonicalHeadMeta(canonicalUrl?: string): { readonly ogImageUrl: s
     const qIdx = trimmed.search(/[?#]/);
     baseUrl = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx);
   }
+  const hreflangTags =
+    options.bilingual === false
+      ? ''
+      : `\n<link rel="alternate" hreflang="en" href="${escapeHtml(baseUrl)}">` +
+        `\n<link rel="alternate" hreflang="zh-CN" href="${escapeHtml(`${baseUrl}?lang=zh-CN`)}">` +
+        `\n<link rel="alternate" hreflang="x-default" href="${escapeHtml(baseUrl)}">`;
   const canonicalTags =
     `\n<link rel="canonical" href="${escapeHtml(trimmed)}">` +
-    `\n<link rel="alternate" hreflang="en" href="${escapeHtml(baseUrl)}">` +
-    `\n<link rel="alternate" hreflang="zh-CN" href="${escapeHtml(`${baseUrl}?lang=zh-CN`)}">` +
-    `\n<link rel="alternate" hreflang="x-default" href="${escapeHtml(baseUrl)}">` +
+    hreflangTags +
     `\n<meta property="og:url" content="${escapeHtml(trimmed)}">` +
     (ogImageUrl
       ? `\n<meta property="og:image" content="${escapeHtml(ogImageUrl)}">\n<meta name="twitter:image" content="${escapeHtml(ogImageUrl)}">`
@@ -200,7 +207,7 @@ export function buildStudioShell(locale: VivariShellLocale, canonicalUrl?: strin
   const copy = vivariShellCopy(locale);
   const lang = escapeHtml(locale);
   const text = (value: string): string => escapeHtml(value);
-  const { ogImageUrl, canonicalTags } = buildCanonicalHeadMeta(canonicalUrl);
+  const { ogImageUrl, canonicalTags } = buildCanonicalHeadMeta(canonicalUrl, { bilingual: false });
   return `<!doctype html>
 <html lang="${locale}">
 <head>

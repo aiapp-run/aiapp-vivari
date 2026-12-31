@@ -265,9 +265,6 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `\n  <meta name="description" content="${escapeHtml(desc)}" />` +
     `\n  <meta name="robots" content="index, follow" />` +
     `\n  <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />` +
-    `\n  <link rel="alternate" hreflang="en" href="${escapeHtml(canonicalUrl)}" />` +
-    `\n  <link rel="alternate" hreflang="zh-CN" href="${escapeHtml(`${canonicalUrl}?lang=zh-CN`)}" />` +
-    `\n  <link rel="alternate" hreflang="x-default" href="${escapeHtml(canonicalUrl)}" />` +
     `\n  <meta property="og:type" content="website" />` +
     `\n  <meta property="og:title" content="${escapeHtml(title)}" />` +
     `\n  <meta property="og:description" content="${escapeHtml(desc)}" />` +
