@@ -1156,6 +1156,7 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       const copy = {
         en: {
           lang: 'en',
+          title: 'Vivari Studio — Browser Full-Stack IDE',
           panelNavLabel: 'Studio panel switcher',
           panels: { files: 'Files', editor: 'Editor', preview: 'Preview', console: 'Console' },
           footerLabel: 'Legal and docs links',
@@ -1173,6 +1174,7 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
         },
         zh: {
           lang: 'zh-CN',
+          title: 'Vivari 工作台 — 浏览器全栈 IDE',
           panelNavLabel: '工作台面板切换',
           panels: { files: '文件', editor: '编辑器', preview: '预览', console: '终端' },
           footerLabel: '法律与文档链接',
@@ -1201,6 +1203,7 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
         const active = isZh ? copy.zh : copy.en;
         const langTag = active.lang;
         if (document.documentElement) document.documentElement.lang = langTag;
+        document.title = active.title;
         nav.setAttribute('aria-label', active.panelNavLabel);
         for (let i = 0; i < tabs.length; i += 1) {
           const panel = tabs[i].getAttribute('data-vivari-panel-tab');

@@ -437,6 +437,7 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     const mockDocument = {
       readyState: 'complete',
       cookie: '',
+      title: 'Vivari Studio — Browser Full-Stack IDE',
       documentElement: { dataset: {} as Record<string, string>, lang: 'en' },
       getElementById(id: string) {
         if (id === 'vivari-mobile-panel-switcher') {
@@ -496,6 +497,7 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
 
     assert.equal(clickToggle(), true);
     assert.equal(mockDocument.documentElement.lang, 'zh-CN');
+    assert.equal(mockDocument.title, 'Vivari 工作台 — 浏览器全栈 IDE');
     assert.equal(mockTab.textContent, '编辑器');
     assert.equal(ideLocaleNote.hidden, false);
     assert.equal(ideLocaleNote.textContent, 'IDE 界面为英文');
@@ -512,6 +514,7 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
 
     assert.equal(clickToggle(), true);
     assert.equal(mockDocument.documentElement.lang, 'en');
+    assert.equal(mockDocument.title, 'Vivari Studio — Browser Full-Stack IDE');
     assert.equal(mockTab.textContent, 'Editor');
     assert.equal(ideLocaleNote.hidden, true);
     assert.equal(boundaryToggle.textContent, 'Local');
