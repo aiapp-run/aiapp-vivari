@@ -371,7 +371,7 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
   const footerNav =
     `${mobileSwitcherNav}\n<footer class="vivari-site-footer-pill" aria-label="${isZh ? '法律与文档链接' : 'Legal and docs links'}">` +
     `<span class="vivari-site-mobile-hint">${isZh ? '单面板移动视图' : 'Mobile single-panel view'}</span>` +
-    (isZh ? `<span class="vivari-site-en-ide-note">IDE 界面为英文</span>` : '') +
+    `<span class="vivari-site-en-ide-note" data-testid="vivari-ide-locale-note"${isZh ? '' : ' hidden'}>IDE 界面为英文</span>` +
     `<span data-testid="vivari-runtime-boundary">${escapeHtml(boundarySummary)}</span>` +
     `<button type="button" class="vivari-site-compact-boundary" data-testid="vivari-boundary-toggle" aria-expanded="false" title="${escapeHtml(compactBoundaryTooltip)}" aria-label="${escapeHtml(compactBoundaryTooltip)}">${isZh ? '本地 · EN' : 'Local'}</button>` +
     `<span class="vivari-site-footer-links">` +
@@ -381,7 +381,7 @@ function enhanceStudioAssetHtml(html: string, locale: VivariShellLocale, origin:
     `<span class="vivari-site-footer-sep" aria-hidden="true">·</span>` +
     `<a href="/privacy?lang=${langTag}" target="_blank" rel="noopener noreferrer" data-vivari-aux-link="true" title="${escapeHtml(auxNewTabHint)}">${isZh ? '隐私' : 'Privacy'}</a>` +
     `<span class="vivari-site-footer-sep" aria-hidden="true">·</span>` +
-    `<a href="${escapeHtml(toggleBase)}?lang=${isZh ? 'en' : 'zh-CN'}">${isZh ? 'EN' : '中文'}</a>` +
+    `<a href="${escapeHtml(toggleBase)}?lang=${isZh ? 'en' : 'zh-CN'}" data-vivari-language-toggle="true" aria-label="${isZh ? '切换到英文' : 'Switch to Chinese'}">${isZh ? 'EN' : '中文'}</a>` +
     `</span>` +
     `</footer>\n<script type="module" src="${STUDIO_MOBILE_SHELL_SCRIPT_PATH}"></script>\n`;
   let out = html;

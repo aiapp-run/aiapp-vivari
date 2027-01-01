@@ -1144,6 +1144,125 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       link.setAttribute('rel', 'noopener noreferrer');
     }
 
+    const languageToggle = typeof document.querySelector === 'function'
+      ? document.querySelector('footer.vivari-site-footer-pill a[data-vivari-language-toggle="true"]')
+      : null;
+    if (languageToggle && typeof languageToggle.addEventListener === 'function') {
+      const footer = document.querySelector('footer.vivari-site-footer-pill');
+      const mobileHint = document.querySelector('.vivari-site-mobile-hint');
+      const ideLocaleNote = document.querySelector('[data-testid="vivari-ide-locale-note"]');
+      const runtimeBoundary = document.querySelector('[data-testid="vivari-runtime-boundary"]');
+      const boundaryToggle = document.querySelector('[data-testid="vivari-boundary-toggle"]');
+      const copy = {
+        en: {
+          lang: 'en',
+          panelNavLabel: 'Studio panel switcher',
+          panels: { files: 'Files', editor: 'Editor', preview: 'Preview', console: 'Console' },
+          footerLabel: 'Legal and docs links',
+          mobileHint: 'Mobile single-panel view',
+          ideNote: 'IDE interface is in English',
+          boundary: 'Browser-local: New Project templates, editor, terminal & preview run locally; external npm/Git imports require network',
+          compactLabel: 'Local',
+          compactTooltip: 'Browser-local: New Project templates, editor, terminal & preview run locally; external npm/Git imports require network',
+          auxHint: 'Opens in a new tab without interrupting the active workspace',
+          docs: 'Docs',
+          terms: 'Terms',
+          privacy: 'Privacy',
+          switchLabel: '中文',
+          switchAriaLabel: 'Switch to Chinese',
+        },
+        zh: {
+          lang: 'zh-CN',
+          panelNavLabel: '工作台面板切换',
+          panels: { files: '文件', editor: '编辑器', preview: '预览', console: '终端' },
+          footerLabel: '法律与文档链接',
+          mobileHint: '单面板移动视图',
+          ideNote: 'IDE 界面为英文',
+          boundary: '本地边界：新建项目模板/编辑/终端与预览均在浏览器本地运行；外部 npm/Git 仓库导入需联网',
+          compactLabel: '本地 · EN',
+          compactTooltip: 'IDE 界面为英文 · 本地边界：新建项目模板/编辑/终端与预览均在浏览器本地运行；外部 npm/Git 仓库导入需联网',
+          auxHint: '在新标签页打开，不中断当前工作区',
+          docs: '文档',
+          terms: '条款',
+          privacy: '隐私',
+          switchLabel: 'EN',
+          switchAriaLabel: '切换到英文',
+        },
+      };
+
+      const setLocalizedUrl = (href, lang) => {
+        const url = new URL(href, window.location.href);
+        url.searchParams.set('lang', lang);
+        return url.pathname + url.search + url.hash;
+      };
+
+      const applyLocale = (locale) => {
+        const isZh = locale === 'zh';
+        const active = isZh ? copy.zh : copy.en;
+        const langTag = active.lang;
+        if (document.documentElement) document.documentElement.lang = langTag;
+        nav.setAttribute('aria-label', active.panelNavLabel);
+        for (let i = 0; i < tabs.length; i += 1) {
+          const panel = tabs[i].getAttribute('data-vivari-panel-tab');
+          if (panel && active.panels[panel]) tabs[i].textContent = active.panels[panel];
+        }
+        if (footer) footer.setAttribute('aria-label', active.footerLabel);
+        if (mobileHint) mobileHint.textContent = active.mobileHint;
+        if (ideLocaleNote) {
+          ideLocaleNote.textContent = active.ideNote;
+          ideLocaleNote.hidden = !isZh;
+        }
+        if (runtimeBoundary) runtimeBoundary.textContent = active.boundary;
+        if (boundaryToggle) {
+          boundaryToggle.textContent = active.compactLabel;
+          boundaryToggle.setAttribute('title', active.compactTooltip);
+          boundaryToggle.setAttribute('aria-label', active.compactTooltip);
+        }
+
+        for (let i = 0; i < footerLinks.length; i += 1) {
+          const link = footerLinks[i];
+          const href = link.getAttribute('href');
+          if (!href) continue;
+          const path = new URL(href, window.location.href).pathname;
+          if (path === '/docs') link.textContent = active.docs;
+          else if (path === '/terms') link.textContent = active.terms;
+          else if (path === '/privacy') link.textContent = active.privacy;
+          link.setAttribute('href', setLocalizedUrl(href, langTag));
+          link.setAttribute('title', active.auxHint);
+        }
+
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.set('lang', langTag);
+        const currentPath = currentUrl.pathname + currentUrl.search + currentUrl.hash;
+        if (window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState(window.history.state, '', currentPath);
+        }
+        const nextLocaleTag = isZh ? 'en' : 'zh-CN';
+        languageToggle.setAttribute('href', setLocalizedUrl(currentPath, nextLocaleTag));
+        languageToggle.textContent = active.switchLabel;
+        languageToggle.setAttribute('aria-label', active.switchAriaLabel);
+
+        try {
+          const hostname = window.location.hostname || currentUrl.hostname;
+          const domainAttr = hostname.endsWith('.aiapp.run') && hostname !== 'aiapp.run' ? '; Domain=.aiapp.run' : '';
+          const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
+          document.cookie = 'aiapp_locale=' + langTag + '; Path=/; SameSite=Lax; Max-Age=31536000' + domainAttr + secureAttr;
+        } catch {
+          // Locale still changes in the current workspace if cookies are unavailable.
+        }
+      };
+
+      languageToggle.addEventListener('click', (event) => {
+        if (event && (event.defaultPrevented || (event.button !== undefined && event.button !== 0) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+        const href = languageToggle.getAttribute('href');
+        if (!href) return;
+        const nextTag = new URL(href, window.location.href).searchParams.get('lang');
+        if (nextTag !== 'en' && nextTag !== 'zh' && nextTag !== 'zh-CN') return;
+        event?.preventDefault?.();
+        applyLocale(nextTag === 'zh' || nextTag === 'zh-CN' ? 'zh' : 'en');
+      });
+    }
+
     const boundaryToggle =
       typeof document.querySelector === 'function'
         ? document.querySelector('footer.vivari-site-footer-pill [data-testid="vivari-boundary-toggle"]')

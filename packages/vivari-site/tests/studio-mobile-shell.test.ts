@@ -58,6 +58,8 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.ok(enHtml.includes('href="/docs?lang=en" target="_blank" rel="noopener noreferrer"'));
     assert.ok(enHtml.includes('href="/terms?lang=en" target="_blank" rel="noopener noreferrer"'));
     assert.ok(enHtml.includes('href="/privacy?lang=en" target="_blank" rel="noopener noreferrer"'));
+    assert.match(enHtml, /data-vivari-language-toggle="true"/);
+    assert.match(enHtml, /data-testid="vivari-ide-locale-note" hidden/);
     assert.match(enHtml, /@media\s*\(max-width:\s*380px\)/);
     assert.ok(enHtml.includes('overflow-wrap:anywhere'));
 
@@ -72,6 +74,7 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.ok(zhHtml.includes('href="/terms?lang=zh-CN" target="_blank" rel="noopener noreferrer"'));
     assert.ok(zhHtml.includes('href="/privacy?lang=zh-CN" target="_blank" rel="noopener noreferrer"'));
     assert.ok(zhHtml.includes('在新标签页打开，不中断当前工作区'));
+    assert.ok(zhHtml.includes('data-testid="vivari-ide-locale-note">IDE 界面为英文</span>'));
   });
 
   it('serves /studio-mobile-shell.js with COEP/CORP same-origin headers for both direct and ASSETS routes', async () => {
@@ -370,6 +373,154 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
       assert.equal(link.getAttribute('target'), '_blank');
       assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
     }
+  });
+
+  it('switches shell language in place without unloading an open project or touching its draft', async () => {
+    const res = handleVivariSiteRequest(new Request(`${ORIGIN}/studio-mobile-shell.js`), {});
+    const scriptSource = await res.text();
+    type ClickListener = (event: {
+      button?: number;
+      defaultPrevented?: boolean;
+      metaKey?: boolean;
+      ctrlKey?: boolean;
+      shiftKey?: boolean;
+      altKey?: boolean;
+      preventDefault(): void;
+    }) => void;
+    const makeLink = (href: string, label: string, extra: Record<string, string> = {}) => {
+      const attrs = new Map<string, string>([['href', href], ...Object.entries(extra)]);
+      const listeners = new Map<string, ClickListener>();
+      return {
+        attrs,
+        listeners,
+        textContent: label,
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, val: string) => {
+          attrs.set(name, val);
+        },
+        addEventListener: (name: string, listener: ClickListener) => {
+          listeners.set(name, listener);
+        },
+      };
+    };
+    const makeNode = (textContent = '') => {
+      const attrs = new Map<string, string>();
+      return {
+        attrs,
+        textContent,
+        hidden: false,
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, val: string) => {
+          attrs.set(name, val);
+        },
+      };
+    };
+
+    const docsLink = makeLink('/docs?lang=en', 'Docs', { 'data-vivari-aux-link': 'true' });
+    const termsLink = makeLink('/terms?lang=en', 'Terms', { 'data-vivari-aux-link': 'true' });
+    const privacyLink = makeLink('/privacy?lang=en', 'Privacy', { 'data-vivari-aux-link': 'true' });
+    const languageToggle = makeLink('/studio/?lang=zh-CN', '中文', { 'data-vivari-language-toggle': 'true' });
+    const footer = makeNode();
+    const mobileHint = makeNode('Mobile single-panel view');
+    const ideLocaleNote = makeNode('IDE 界面为英文');
+    ideLocaleNote.hidden = true;
+    const runtimeBoundary = makeNode('Browser-local');
+    const boundaryToggle = makeNode('Local');
+    const projectState = { unsavedDraft: 'keep this draft' };
+    const mockTab = {
+      getAttribute: (name: string) => (name === 'data-vivari-panel-tab' ? 'editor' : null),
+      setAttribute() {},
+      addEventListener() {},
+      focus() {},
+      textContent: 'Editor',
+    };
+    const mockDocument = {
+      readyState: 'complete',
+      cookie: '',
+      documentElement: { dataset: {} as Record<string, string>, lang: 'en' },
+      getElementById(id: string) {
+        if (id === 'vivari-mobile-panel-switcher') {
+          return { querySelectorAll: () => [mockTab], addEventListener() {}, setAttribute() {} };
+        }
+        if (id === 'root') return projectState;
+        return null;
+      },
+      querySelector(selector: string) {
+        if (selector.includes('data-vivari-language-toggle')) return languageToggle;
+        if (selector === 'footer.vivari-site-footer-pill') return footer;
+        if (selector === '.vivari-site-mobile-hint') return mobileHint;
+        if (selector.includes('vivari-ide-locale-note')) return ideLocaleNote;
+        if (selector.includes('vivari-runtime-boundary')) return runtimeBoundary;
+        if (selector.includes('vivari-boundary-toggle')) return boundaryToggle;
+        return null;
+      },
+      querySelectorAll(selector: string) {
+        return selector.includes('data-vivari-aux-link') ? [docsLink, termsLink, privacyLink] : [];
+      },
+      addEventListener() {},
+    };
+    const replacedUrls: string[] = [];
+    const mockWindow = {
+      innerWidth: 320,
+      location: {
+        href: `${ORIGIN}/studio/?draft=kept`,
+        pathname: '/studio/',
+        hostname: 'vivari.aiapp.run',
+        protocol: 'https:',
+      },
+      history: {
+        state: { activeProject: true },
+        replaceState(_state: unknown, _title: string, url: string) {
+          replacedUrls.push(url);
+        },
+      },
+      addEventListener() {},
+      dispatchEvent: () => true,
+    };
+    class MockEvent {
+      readonly type: string;
+      constructor(type: string) {
+        this.type = type;
+      }
+    }
+    const runner = new Function('window', 'document', 'MutationObserver', 'Event', scriptSource);
+    runner(mockWindow, mockDocument, undefined, MockEvent);
+
+    const clickToggle = (): boolean => {
+      let prevented = false;
+      const click = languageToggle.listeners.get('click');
+      assert.ok(click, 'the language link must have an in-place handler');
+      click({ button: 0, preventDefault: () => { prevented = true; } });
+      return prevented;
+    };
+
+    assert.equal(clickToggle(), true);
+    assert.equal(mockDocument.documentElement.lang, 'zh-CN');
+    assert.equal(mockTab.textContent, '编辑器');
+    assert.equal(ideLocaleNote.hidden, false);
+    assert.equal(ideLocaleNote.textContent, 'IDE 界面为英文');
+    assert.match(runtimeBoundary.textContent, /本地边界/);
+    assert.equal(boundaryToggle.textContent, '本地 · EN');
+    assert.equal(docsLink.textContent, '文档');
+    assert.equal(docsLink.getAttribute('href'), '/docs?lang=zh-CN');
+    assert.equal(languageToggle.textContent, 'EN');
+    assert.equal(languageToggle.getAttribute('href'), '/studio/?draft=kept&lang=en');
+    assert.equal(replacedUrls[0], '/studio/?draft=kept&lang=zh-CN');
+    assert.match(mockDocument.cookie, /^aiapp_locale=zh-CN; Path=\/; SameSite=Lax; Max-Age=31536000; Domain=\.aiapp\.run; Secure$/);
+    assert.equal(mockWindow.location.href, `${ORIGIN}/studio/?draft=kept`, 'switching must not navigate or trigger beforeunload');
+    assert.equal(projectState.unsavedDraft, 'keep this draft');
+
+    assert.equal(clickToggle(), true);
+    assert.equal(mockDocument.documentElement.lang, 'en');
+    assert.equal(mockTab.textContent, 'Editor');
+    assert.equal(ideLocaleNote.hidden, true);
+    assert.equal(boundaryToggle.textContent, 'Local');
+    assert.equal(docsLink.textContent, 'Docs');
+    assert.equal(docsLink.getAttribute('href'), '/docs?lang=en');
+    assert.equal(languageToggle.textContent, '中文');
+    assert.equal(replacedUrls[1], '/studio/?draft=kept&lang=en');
+    assert.match(mockDocument.cookie, /^aiapp_locale=en;/);
+    assert.equal(projectState.unsavedDraft, 'keep this draft');
   });
 
   it('compacts mobile footer/status bar into a single horizontal bar with bilingual boundary tooltip and expandable long project titles', async () => {
