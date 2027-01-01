@@ -631,6 +631,64 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       return false;
     };
 
+    const readCurrentProjectName = () => {
+      if (typeof document.querySelector !== 'function') return '';
+      const titleEl =
+        document.querySelector('#root > div > div.h-10.border-b > div.truncate') ||
+        document.querySelector('#root > div > div.h-10.border-b > div.flex-1');
+      const name = String((titleEl && titleEl.textContent) || '').trim();
+      return name.toLowerCase() === 'a real dev server, in your browser' ? '' : name;
+    };
+
+    const readActiveServiceState = () => {
+      const ports = new Set();
+      const terminalPanel = document.getElementById('terminal');
+      const portsTable =
+        terminalPanel && typeof terminalPanel.querySelector === 'function'
+          ? terminalPanel.querySelector('table')
+          : null;
+      if (portsTable) {
+        const portText = readHostTextExcludingShellBanners(portsTable);
+        const matches = portText.matchAll(/\\blocalhost:(\\d{1,5})\\b/g);
+        for (const match of matches) {
+          const port = Number(match[1]);
+          if (port > 0 && port <= 65535) ports.add(port);
+        }
+      }
+
+      let hasLivePreview = false;
+      const previewPanel = document.getElementById('preview');
+      const frames =
+        previewPanel && typeof previewPanel.querySelectorAll === 'function'
+          ? Array.from(previewPanel.querySelectorAll('iframe'))
+          : [];
+      for (let i = 0; i < frames.length; i += 1) {
+        const frame = frames[i];
+        const src = String(
+          (typeof frame.getAttribute === 'function' && frame.getAttribute('src')) || frame.src || '',
+        ).trim();
+        if (!src || src === 'about:blank') continue;
+        const previewPort = /\\/preview\\/(\\d{1,5})(?:\\/|$)/.exec(src);
+        if (previewPort) {
+          const port = Number(previewPort[1]);
+          if (port > 0 && port <= 65535) ports.add(port);
+        }
+        hasLivePreview = true;
+      }
+
+      return {
+        ports: Array.from(ports).sort((a, b) => a - b),
+        active: ports.size > 0 || hasLivePreview,
+      };
+    };
+
+    const formatActiveService = (serviceState, zh) => {
+      if (serviceState.ports.length > 0) {
+        return serviceState.ports.map((port) => 'localhost:' + port).join(zh ? '、' : ', ');
+      }
+      return zh ? '预览' : 'the preview';
+    };
+
     const findRunProjectCommandItem = () => {
       if (typeof document.querySelectorAll !== 'function') return null;
       const items = Array.from(document.querySelectorAll('[data-slot="command-item"], [cmdk-item]'));
@@ -754,7 +812,25 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
         msgEl = document.createElement('span');
         msgEl.setAttribute('class', 'vivari-empty-run-msg');
         banner.appendChild(msgEl);
-
+        host.appendChild(banner);
+      } else {
+        const children = Array.from(banner.children || []);
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i];
+          if (!child || typeof child.getAttribute !== 'function') continue;
+          if (child.getAttribute(SHELL_RUN_BTN_ATTR) === 'true') {
+            btnEl = child;
+          } else {
+            msgEl = child;
+          }
+        }
+      }
+      if (!msgEl) {
+        msgEl = document.createElement('span');
+        msgEl.setAttribute('class', 'vivari-empty-run-msg');
+        banner.appendChild(msgEl);
+      }
+      if (buttonLabel && !btnEl) {
         btnEl = document.createElement('button');
         btnEl.setAttribute('type', 'button');
         btnEl.setAttribute('class', 'vivari-empty-run-btn');
@@ -768,18 +844,9 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
           });
         }
         banner.appendChild(btnEl);
-        host.appendChild(banner);
-      } else {
-        const children = Array.from(banner.children || []);
-        for (let i = 0; i < children.length; i += 1) {
-          const child = children[i];
-          if (!child || typeof child.getAttribute !== 'function') continue;
-          if (child.getAttribute(SHELL_RUN_BTN_ATTR) === 'true') {
-            btnEl = child;
-          } else {
-            msgEl = child;
-          }
-        }
+      } else if (!buttonLabel && btnEl && typeof banner.removeChild === 'function') {
+        banner.removeChild(btnEl);
+        btnEl = null;
       }
       if (banner.getAttribute('aria-label') !== regionLabel) {
         banner.setAttribute('aria-label', regionLabel);
@@ -838,7 +905,7 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
       }
       const previewHost = document.getElementById('preview-body') || previewPanel;
       const cap = resolveRunCapability(open);
-      if (!cap.available || !isPreviewIdleEmpty(previewHost, previewPanel)) {
+      if (!cap.available || !isPreviewIdleEmpty(previewHost, previewPanel) || readActiveServiceState().active) {
         removeEmptyRunBanner('preview');
         return;
       }
@@ -851,7 +918,7 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
         zh ? '运行项目' : 'Run project',
         zh ? '预览空态运行入口' : 'Run project from empty preview',
         () => {
-          triggerRunProject();
+          if (!readActiveServiceState().active) triggerRunProject();
         },
       );
     };
@@ -885,38 +952,49 @@ const STUDIO_MOBILE_SHELL_SCRIPT = `(() => {
         return;
       }
       const zh = isZhLang();
-      const mode = debugEnabled ? 'run' : 'enable-and-run';
-      const msg = debugEnabled
-        ? zh
-          ? '暂无调试目标，启动项目后可查看调用栈与变量'
-          : 'No active debug target. Run the project to attach.'
-        : zh
-          ? '项目尚未运行，开启调试并启动后可命中断点'
-          : 'Turn on debug mode and run the project to hit breakpoints.';
-      const btnText = debugEnabled
-        ? zh
-          ? '运行项目'
-          : 'Run project'
-        : zh
-          ? '开启调试并运行'
-          : 'Enable debug & Run';
-      const regionLabel = zh ? '调试空态运行入口' : 'Run project from debug view';
+      const serviceState = readActiveServiceState();
+      const projectName = readCurrentProjectName();
+      const projectLabel = projectName ? (zh ? '项目 ' : 'Project ') + projectName : zh ? '当前项目' : 'The current project';
+      const serviceLabel = formatActiveService(serviceState, zh);
+      let mode = 'run';
+      let msg = '';
+      let btnText = zh ? '运行项目' : 'Run project';
+      if (serviceState.active && !debugEnabled) {
+        mode = 'enable-debug';
+        msg = zh
+          ? projectLabel + '已打开；检测到运行服务 ' + serviceLabel + '，但调试模式已关闭。开启调试只影响后续启动，不能附加到当前进程。若要命中断点，请先在终端停止服务再运行；停止会中断服务和预览。'
+          : projectLabel + ' is open; active service ' + serviceLabel + ' detected, but debug mode is off. Enabling debug only affects future launches and cannot attach to this process. To hit breakpoints, stop the service in Terminal before running again; stopping it interrupts the service and preview.';
+        btnText = zh ? '开启调试' : 'Enable debug';
+      } else if (serviceState.active) {
+        mode = 'active-no-target';
+        msg = zh
+          ? projectLabel + '已打开；检测到运行服务 ' + serviceLabel + '，但当前实例没有调试目标。请先在终端停止该服务，再运行项目；停止会中断服务和预览。'
+          : projectLabel + ' is open with active service ' + serviceLabel + ', but the current process has no debug target. Stop the service in Terminal before running again; stopping it interrupts the service and preview.';
+        btnText = '';
+      } else if (debugEnabled) {
+        mode = 'run';
+        msg = zh
+          ? '未检测到运行中的项目服务，也没有活动调试目标。运行项目后，Node/Bun 进程可在此暂停。'
+          : 'No running project service or active debug target detected. Run the project to attach Node/Bun processes here.';
+      } else {
+        mode = 'enable-and-run';
+        msg = zh
+          ? '未检测到运行中的项目服务；开启调试并运行项目后，Node/Bun 进程可在此命中断点。'
+          : 'No running project service detected. Turn on debug and run the project to hit breakpoints.';
+        btnText = zh ? '开启调试并运行' : 'Enable debug & Run';
+      }
+      const regionLabel = zh ? '调试状态与运行提示' : 'Debug status and run guidance';
       upsertEmptyRunBanner(debugRoot, 'debug', mode, msg, btnText, regionLabel, (currentMode) => {
-        if (currentMode === 'enable-and-run') {
-          const latestExplorer = document.getElementById('explorer');
-          const latestSwitch =
-            latestExplorer && typeof latestExplorer.querySelector === 'function'
-              ? latestExplorer.querySelector('button[role="switch"][aria-label="Debug mode"]')
-              : null;
-          if (
-            latestSwitch &&
-            latestSwitch.getAttribute('aria-checked') !== 'true' &&
-            typeof latestSwitch.click === 'function'
-          ) {
-            latestSwitch.click();
-          }
-        }
-        triggerRunProject();
+        const latestExplorer = document.getElementById('explorer');
+        const latestSwitch =
+          latestExplorer && typeof latestExplorer.querySelector === 'function'
+            ? latestExplorer.querySelector('button[role="switch"][aria-label="Debug mode"]')
+            : null;
+        const debugIsEnabled = latestSwitch && latestSwitch.getAttribute('aria-checked') === 'true';
+        if (currentMode === 'active-no-target') return;
+        const toggleOnly = currentMode === 'enable-debug' || readActiveServiceState().active;
+        if (!debugIsEnabled && latestSwitch && typeof latestSwitch.click === 'function') latestSwitch.click();
+        if (!toggleOnly) triggerRunProject();
       });
     };
 

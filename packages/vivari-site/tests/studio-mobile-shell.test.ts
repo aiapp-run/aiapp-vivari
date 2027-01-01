@@ -1390,7 +1390,7 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.equal(mountedPanels.has('explorer'), true, 'returning to mobile must ensure active mobile tab panel is mounted');
   });
 
-  it('mounts bilingual Preview & Debug empty-state Run CTAs without auto-run, delegates to Run button or Command Palette, and preserves React reconciliation safety', async () => {
+  it('mounts Preview run guidance and distinguishes active Debug services without auto-running or breaking React reconciliation', async () => {
     const env = studioAssetsEnv();
     const res = await handleVivariSiteFetch(new Request(`${ORIGIN}/studio/?lang=zh-CN`), env);
     assert.equal(res.status, 200);
@@ -1514,6 +1514,8 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
         }
         if (sel === 'button') return this.tagName === 'BUTTON';
         if (sel === 'iframe') return this.tagName === 'IFRAME';
+        if (sel === 'table') return this.tagName === 'TABLE';
+        if (sel === 'tr') return this.tagName === 'TR';
         if (sel === '.animate-spin') return this.className.split(/\s+/).includes('animate-spin');
         if (sel === '[data-vivari-panel-tab]') return this.getAttribute('data-vivari-panel-tab') !== null;
         if (sel === '[data-slot="command-item"]') return this.getAttribute('data-slot') === 'command-item';
@@ -1614,10 +1616,12 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     explorer.appendChild(debugRoot);
 
     const statusBar = new FakeEl('div', { class: 'flex h-6' });
+    const terminalPanel = new FakeEl('div', { id: 'terminal' });
     appShell.appendChild(titleBar);
     appShell.appendChild(explorer);
     appShell.appendChild(center);
     appShell.appendChild(preview);
+    appShell.appendChild(terminalPanel);
     appShell.appendChild(statusBar);
     root.appendChild(appShell);
     body.appendChild(root);
@@ -1719,6 +1723,12 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.equal(nativeRunClicks, 0, 'must NEVER auto-run project on load');
     assert.equal(commandPaletteShortcutCount, 0, 'must NEVER auto-trigger Command Palette on load');
     assert.equal(debugSwitchClicks, 0, 'must NEVER auto-toggle debug mode on load');
+    const initialDebugBanner = debugRoot.querySelector('[data-vivari-empty-run-banner="debug"]');
+    assert.ok(initialDebugBanner);
+    assert.ok(
+      (initialDebugBanner.children[0]?.textContent ?? '').includes('未检测到运行中的项目服务'),
+      'without an active port or preview, state the observed absence of a service instead of claiming the project has never run',
+    );
 
     // 2. Preview empty-state CTA mounted in zh-CN & idempotent across mutations
     const previewBanner = previewBody.querySelector('[data-vivari-empty-run-banner="preview"]');
@@ -1806,17 +1816,48 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     assert.equal(commandPaletteShortcutCount, 1, 'explicit click must open Command Palette via Ctrl+Shift+P');
     assert.equal(commandPaletteRunClicks, 1, 'explicit click must invoke Vivari Command Palette "Run Project"');
 
-    // 7. Debug pane empty-state CTA: OFF -> Enable debug & Run -> ON (no target) -> running (auto-removes)
+    // 7. Debug pane uses actual port state: enabling debug must not re-run an already-running project.
+    docEl.lang = 'zh-CN';
+    const portTable = new FakeEl('table');
+    const portBody = new FakeEl('tbody');
+    const portRow = new FakeEl('tr', {}, '3000 42 localhost:3000');
+    portBody.appendChild(portRow);
+    portTable.appendChild(portBody);
+    terminalPanel.appendChild(portTable);
+    rootObserverRef.cb?.();
+    assert.equal(
+      previewBody.querySelector('[data-vivari-empty-run-banner="preview"]'),
+      null,
+      'closing a preview does not stop a service that still appears in Ports',
+    );
+    palettePreviewBtn.click();
+    assert.equal(commandPaletteRunClicks, 1, 'an obsolete preview button cannot start a second server');
+
     const debugBanner = debugRoot.querySelector('[data-vivari-empty-run-banner="debug"]');
-    assert.ok(debugBanner, 'expected debug empty-state Run banner when Debug mode is off');
-    const debugBtn = debugBanner.querySelector('button');
+    assert.ok(debugBanner, 'expected a debug status banner while the project service is running');
+    assert.ok((debugBanner.children[0]?.textContent ?? '').includes('项目 demo-react-app'));
+    assert.ok((debugBanner.children[0]?.textContent ?? '').includes('localhost:3000'));
+    assert.ok((debugBanner.children[0]?.textContent ?? '').includes('后续启动'));
+    assert.ok((debugBanner.children[0]?.textContent ?? '').includes('中断服务和预览'));
+    assert.equal(debugBanner.querySelector('button')?.textContent, '开启调试');
+
+    docEl.lang = 'en';
+    rootObserverRef.cb?.();
+    const englishDebugBanner = debugRoot.querySelector('[data-vivari-empty-run-banner="debug"]');
+    assert.ok(englishDebugBanner);
+    assert.ok((englishDebugBanner.children[0]?.textContent ?? '').includes('Project demo-react-app'));
+    assert.ok((englishDebugBanner.children[0]?.textContent ?? '').includes('localhost:3000'));
+    assert.ok((englishDebugBanner.children[0]?.textContent ?? '').includes('future launches'));
+    assert.ok((englishDebugBanner.children[0]?.textContent ?? '').includes('interrupts the service and preview'));
+
+    const debugBtn = englishDebugBanner.querySelector('button');
     assert.ok(debugBtn);
-    assert.equal(debugBtn.textContent, 'Enable debug & Run');
+    assert.equal(debugBtn.textContent, 'Enable debug', 'active service must expose a toggle-only action');
 
     debugBtn.click();
-    assert.equal(debugSwitchClicks, 1, 'clicking Enable debug & Run must turn Debug mode switch on');
+    assert.equal(debugSwitchClicks, 1, 'clicking Enable debug must turn the Debug mode switch on');
     assert.equal(debugSwitch.getAttribute('aria-checked'), 'true');
-    assert.equal(commandPaletteRunClicks, 2, 'clicking Enable debug & Run must also trigger Run Project');
+    assert.equal(commandPaletteRunClicks, 1, 'enabling debug while a service is active must not trigger Run Project');
 
     // Simulate React reconciling DebugPanel from off-hint to enabled toolbar ("no target")
     assert.doesNotThrow(() => {
@@ -1826,8 +1867,21 @@ describe('Vivari /studio/ narrow-viewport panel switcher and non-overlapping doc
     debugRoot.appendChild(debugToolbar);
     rootObserverRef.cb?.();
     const noTargetBanner = debugRoot.querySelector('[data-vivari-empty-run-banner="debug"]');
-    assert.ok(noTargetBanner, 'debug Run CTA must stay visible while status is no target');
+    assert.ok(noTargetBanner, 'debug status must distinguish a running service from an attached debug target');
+    assert.ok((noTargetBanner.children[0]?.textContent ?? '').includes('no debug target'));
+    assert.ok((noTargetBanner.children[0]?.textContent ?? '').includes('interrupts the service and preview'));
+    assert.equal(noTargetBanner.querySelector('button'), null, 'must not offer Run while the existing service has no debug target');
+
+    terminalPanel.removeChild(portTable);
+    rootObserverRef.cb?.();
     assert.equal(noTargetBanner.querySelector('button')?.textContent, 'Run project');
+    debugSwitch.setAttribute('aria-checked', 'false');
+    rootObserverRef.cb?.();
+    const runWithDebug = noTargetBanner.querySelector('button');
+    assert.equal(runWithDebug?.textContent, 'Enable debug & Run');
+    runWithDebug?.click();
+    assert.equal(debugSwitchClicks, 2);
+    assert.equal(commandPaletteRunClicks, 2, 'explicitly starting an idle project still works');
 
     // Once target attaches ("running"), debug CTA cleanly removes itself
     debugToolbar.textContent = 'running';
