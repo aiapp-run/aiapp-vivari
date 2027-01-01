@@ -1487,7 +1487,8 @@ describe('/embed/bridge.js payload behavior', () => {
     assert.equal(sandboxHtml.includes('>http://domon.aiapp.localhost:21909/privacy<'), false);
     assert.ok(sandboxHtml.includes('href="http://domon.aiapp.localhost:21909/support?lang=zh"'));
     assert.ok(sandboxHtml.includes('支持与合规中心'));
-    assert.ok(sandboxHtml.includes('href="mailto:sandbox-support@domon.local"'));
+    assert.equal(sandboxHtml.includes('mailto:'), false);
+    assert.ok(sandboxHtml.includes('sandbox-support@domon.local（沙箱示例，不接收邮件'));
 
     const zhTermsSandboxRes = handleVivariSiteRequest(new Request(`${ORIGIN}/terms?lang=zh-CN`), {
       COMPLIANCE_HUB_ORIGIN: 'http://domon.aiapp.localhost:21909',

@@ -481,7 +481,9 @@ export function buildLegalPage(
   const hub = safeVivariHubOrigin(env?.COMPLIANCE_HUB_ORIGIN);
   const effectiveLine = isZh ? '生效日期：2026-01-01' : 'Effective Date: 2026-01-01';
   const emailLinkHtml = supportEmail
-    ? `<a href="mailto:${text(supportEmail)}">${text(supportEmail)}</a>`
+    ? supportEmail.toLowerCase().endsWith('.local')
+      ? text(supportEmail) + (isZh ? '（沙箱示例，不接收邮件。请勿发送敏感资料。）' : ' (sandbox example; this address does not receive email. Do not send sensitive information.)')
+      : `<a href="mailto:${text(supportEmail)}">${text(supportEmail)}</a>`
     : '';
   const hubSupportLinkHtml = hub
     ? `<a href="${text(`${hub}/support?lang=${isZh ? 'zh' : 'en'}`)}">${text(isZh ? '支持与合规中心' : 'Support & Compliance Center')}</a>`
